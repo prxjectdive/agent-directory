@@ -72,7 +72,7 @@ export function createComms(host) {
         enabled = false;
         request++;
         speaker.stop();
-        ptt.cancel();       // before showDisabled, which has the last word on the button
+        ptt.cancel();       // before showDisabled, which has the last word on the button and status
         ui.showDisabled();
         unloadEngines();
         host.log('Operator disabled comms.', 'warn');

@@ -66,6 +66,8 @@
 }
 
 @media (max-width: 850px) {
+    /* Borrows the header's gap, so COMMS: TRANSCRIBING can't wrap and move the button */
+    #comms-root .mute-switch-wrapper { margin-left: -20px; }
     #comms-root .comm-module  { gap: 10px; padding: 8px 12px; }
     #comms-root .speaker-grill { width: 80px; height: 40px; }
     #comms-root .btn-ptt      { width: 40px; height: 40px; }

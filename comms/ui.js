@@ -22,16 +22,22 @@ export function createUI(mount) {
     mount.replaceChildren(el('div', { className: 'mute-switch-wrapper' }, status), panel);
 
     const setStatus = (text) => { status.textContent = text; };
+    // What push-to-talk is doing. Kept, because enabling again mid-message redraws it
+    let activity = null;
+    const showActivity = () => setStatus(`COMMS: ${activity ?? 'ENABLED'}`);
 
     return {
         setStatus,
+        showListening()    { activity = 'LISTENING';    showActivity(); },
+        showTranscribing() { activity = 'TRANSCRIBING'; showActivity(); },
+        showIdle()         { activity = null;           showActivity(); },
         showSyncing() {
             setStatus('COMMS: SYNCING...');
             status.classList.add('enabled');
             status.classList.remove('muted');
         },
         showEnabled() {
-            setStatus('COMMS: ENABLED');
+            showActivity();
             status.classList.remove('muted');
             panel.classList.add('active');
             button.classList.remove('muted', 'asleep');

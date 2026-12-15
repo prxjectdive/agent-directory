@@ -34,42 +34,36 @@ const linkIndicator  = document.getElementById('link-indicator');
 const cmdAutocomplete = document.getElementById('cmd-autocomplete');
 const cmdGhost       = document.getElementById('cmd-ghost');
 
-// Comms-related wording that belongs to the chat: it is saved in, or read from,
-// the chat log and the input.
+// Comms-related wording that belongs to the chat: it is saved in, and read from,
+// the chat log.
 const COMMS_ON_MSG      = 'Radio communication enabled.';
 const COMMS_OFF_MSG     = 'Radio communication disabled.';
-const INPUT_PLACEHOLDER = chatInput.placeholder;
-const LISTENING_TEXT    = '[ LISTENING... ]';
-const TRANSCRIBING_TEXT = '[ TRANSCRIBING... ]';
 
-// A transcript that arrived while a typed message was still in flight. There is
-// never more than one: push-to-talk can't start while a reply is pending.
-let queuedVoice = null;
+// From push-to-talk press until its transcript is sent or dropped. Separate from
+// isWaitingForResponse, which is only ever a reply in flight.
+let isDictating = false;
 
 // ============================================================================
 // INPUT LOCKING
 // ============================================================================
+function setSendEnabled(enabled) {
+    btnSendChat.disabled      = !enabled;
+    btnSendChat.style.opacity = enabled ? '' : '0.35';
+    btnSendChat.style.cursor  = enabled ? '' : 'not-allowed';
+}
+
 export function lockInput() {
     setIsWaiting(true);
-    btnSendChat.disabled      = true;
-    btnSendChat.style.opacity = '0.35';
-    btnSendChat.style.cursor  = 'not-allowed';
+    setSendEnabled(false);
     comms.setBusy(true);
 }
 
 export function unlockInput() {
     setIsWaiting(false);
-    btnSendChat.disabled      = false;
-    btnSendChat.style.opacity = '';
-    btnSendChat.style.cursor  = '';
+    setSendEnabled(true);
     comms.setBusy(false);
     updateSendButton();
     chatInput.focus();
-    if (queuedVoice) {
-        const { agentId, text } = queuedVoice;
-        queuedVoice = null;
-        sendMessage(agentId, text);
-    }
 }
 
 // ============================================================================
@@ -337,6 +331,9 @@ async function handleSend() {
     const linkedAgentId = getLinkedAgent();
     const text          = chatInput.value.trim();
     if (!text) return;
+    // Enter gets here with SEND greyed out. Disabling comms is the way out of a
+    // voice message that hangs, so it alone gets through.
+    if (isDictating && text.toLowerCase() !== '/comms disable') return;
 
     if (text.startsWith("/")) {
         const cmd = text.toLowerCase();
@@ -496,7 +493,7 @@ async function sendMessage(agentId, text) {
 // HANDLE LINK BUTTON
 // ============================================================================
 async function handleLink() {
-    if (!activeAgentId || !getLinkedAgent() || isWaitingForResponse) return;
+    if (!activeAgentId || !getLinkedAgent() || isWaitingForResponse || isDictating) return;
     const linkedAgentId = getLinkedAgent();
     const agentId       = activeAgentId;
 
@@ -614,32 +611,29 @@ document.addEventListener('nav-open-chat', (e) => openChatInterface(e.detail.age
 // ============================================================================
 // DICTATION
 // ============================================================================
-// One push-to-talk message. It belongs to the agent on screen at press. Nothing
-// here locks the chat, so comms that hang cost the voice message and no more.
-// Spoken text goes straight to sendMessage and can never run a command.
+// One push-to-talk message. It belongs to the agent on screen at press. Sending
+// waits until it ends, and /comms disable always ends it.
+// Spoken text goes straight to sendMessage and can never run a command, and the
+// text box is left alone: whatever is typed there is still the operator's draft.
 function beginDictation() {
     if (!activeAgentId || isWaitingForResponse) return null;
     const agentId = activeAgentId;
+    const end = () => {
+        isDictating = false;
+        setSendEnabled(true);
+    };
 
-    // Empty, so the placeholder shows
-    chatInput.value = '';
-    updateGhost();
-    hideAutocomplete();
-    updateSendButton();
-
-    const show = (text) => { chatInput.placeholder = text; };
+    isDictating = true;
+    setSendEnabled(false);
     return {
-        listening:    () => show(LISTENING_TEXT),
-        transcribing: () => show(TRANSCRIBING_TEXT),
-        cancel:       () => show(INPUT_PLACEHOLDER),
+        cancel: end,
         fail(reason) {
-            show(INPUT_PLACEHOLDER);
+            end();
             if (activeAgentId === agentId) renderMessage('SYSTEM', reason, '#ff5555');
         },
         send(text) {
-            show(INPUT_PLACEHOLDER);
-            if (isWaitingForResponse) queuedVoice = { agentId, text };
-            else sendMessage(agentId, text);
+            end();
+            sendMessage(agentId, text);     // locks again at once, for the reply
         },
     };
 }

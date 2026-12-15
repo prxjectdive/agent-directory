@@ -20,6 +20,7 @@ export function createPushToTalk({ stt, ui, host, isEnabled }) {
         clearTimeout(take.limit);
         take.abort.abort();
         ui.setPressed(false);
+        ui.showIdle();
         if (take.transcribing) ui.setBusy(host.isBusy());
     }
 
@@ -53,7 +54,7 @@ export function createPushToTalk({ stt, ui, host, isEnabled }) {
             if (current !== take) return;   // let go or disabled before the mic opened
             take.recording = recording;
             take.limit = setTimeout(release, MAX_RECORDING_MS);
-            message.listening();
+            ui.showListening();
         } catch (err) {
             if (current === take) fail(take, err);
         }
@@ -68,7 +69,7 @@ export function createPushToTalk({ stt, ui, host, isEnabled }) {
         clearTimeout(take.limit);
         ui.setPressed(false);
         ui.setBusy(true);
-        take.message.transcribing();
+        ui.showTranscribing();
 
         try {
             const text = toMessage(await take.recording.stop());

@@ -66,8 +66,7 @@ changing it there too and redeploying.
 | `isMobile()` | layout and device check |
 | `isBusy()` | a reply is in flight |
 | `announce(enabled)` | write the on/off line into the chat |
-| `dictation.begin()` | start a voice message for the agent on screen, or `null` if none can start. Returns the five calls below |
-| `.listening()`, `.transcribing()` | placeholder for that stage |
+| `dictation.begin()` | start a voice message for the agent on screen, or `null` if none can start. Sending is blocked until one of the three calls below, so every message must end in exactly one. None touches the text box |
 | `.send(text)` | send to that agent, even if the operator has left. Never runs a command |
 | `.fail(reason)` | show the reason in that agent's chat |
 | `.cancel()` | end it without sending |
