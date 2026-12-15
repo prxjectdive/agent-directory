@@ -6,7 +6,7 @@
 // specifiers are full URLs.
 // ============================================================
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.27.0/dist/ort.all.bundle.min.mjs';
-import { TextToSpeech, loadCfgs, loadTextProcessor, loadVoiceStyle } from './vendor/supertonic-helper.js';
+import { TextToSpeech, loadCfgs, loadTextProcessor, loadVoiceStyle } from './supertonic-helper.js';
 
 const HF_BASE    = 'https://huggingface.co/Supertone/supertonic-3/resolve/main';
 const CACHE_NAME = 'supertonic-3-v1';

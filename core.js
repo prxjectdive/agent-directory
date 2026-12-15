@@ -28,13 +28,12 @@ export function setIsWaiting(v)           { isWaitingForResponse = v; }
 // ============================================================================
 // AGENT PROFILES
 // ============================================================================
-// voice: a Supertonic preset (M1-M5 / F1-F5). detune: cents applied on playback.
 export const agentProfiles = {
-    "D1-VE": { color: "#a3ffaa", greeting: "Simulation Loaded...", voice: "M2", detune: 0    },
-    "X8-G":  { color: "#a3ffaa", greeting: "Simulation Loaded...", voice: "M4", detune: -100 },
-    "S-0L":  { color: "#a3ffaa", greeting: "Simulation Loaded...", voice: "F1", detune: -100 },
-    "SK-1N": { color: "#a3ffaa", greeting: "Simulation Loaded...", voice: "M1", detune: 0    },
-    "VALA":  { color: "#ff5555", greeting: "AGENT IS UNDER ISOLATION. CLOSE TERMINAL NOW.", voice: "F3", detune: 0 }
+    "D1-VE": { color: "#a3ffaa", greeting: "Simulation Loaded..." },
+    "X8-G":  { color: "#a3ffaa", greeting: "Simulation Loaded..." },
+    "S-0L":  { color: "#a3ffaa", greeting: "Simulation Loaded..." },
+    "SK-1N": { color: "#a3ffaa", greeting: "Simulation Loaded..." },
+    "VALA":  { color: "#ff5555", greeting: "AGENT IS UNDER ISOLATION. CLOSE TERMINAL NOW." }
 };
 
 export const isKnownAgent = (id) => Object.prototype.hasOwnProperty.call(agentProfiles, id);
@@ -162,6 +161,7 @@ export function migrateLegacyApiKey() {
 // REQUEST TARGET
 // ============================================================================
 export const openRouterEndpoint = "https://openrouter.ai/api/v1/chat/completions";
+const openRouterTranscriptionEndpoint = "https://openrouter.ai/api/v1/audio/transcriptions";
 
 // An API key is a bearer credential — it goes over TLS or it does not go at all.
 function isSecureEndpoint(url) {
@@ -212,15 +212,36 @@ export function buildRequestTarget() {
     return { endpoint, headers };
 }
 
+// Transcription only exists at OpenRouter and on the owner's Worker. A key saved
+// next to some other proxy belongs to that service, so it never travels here.
+function buildTranscriptionTarget() {
+    const apiKey = getApiKey();
+    const custom = (localStorage.getItem('or_proxy_url') || "").trim();
+    const headers = { "Content-Type": "application/json" };
+
+    let keyIsForOpenRouter = !custom;
+    try { keyIsForOpenRouter ||= new URL(custom).origin === new URL(openRouterEndpoint).origin; } catch {}
+
+    if (!apiKey || !keyIsForOpenRouter) return { endpoint: `${defaultProxyUrl}stt`, headers };
+    headers["Authorization"] = `Bearer ${apiKey}`;
+    return { endpoint: openRouterTranscriptionEndpoint, headers };
+}
+
+// Handed to comms as a function so that comms never holds the key.
+export function requestTranscription(body, signal) {
+    const { endpoint, headers } = buildTranscriptionTarget();
+    return fetch(endpoint, { method: "POST", headers, body: JSON.stringify(body), signal });
+}
+
 // ============================================================================
 // AGENT LINK STATE
 // ============================================================================
 export const agentLinks = {};
 
-export function getLinkedAgent() {
-    if (!activeAgentId) return null;
-    if (agentLinks[activeAgentId]) return agentLinks[activeAgentId];
-    const inbound = Object.entries(agentLinks).find(([, to]) => to === activeAgentId);
+export function getLinkedAgent(agentId = activeAgentId) {
+    if (!agentId) return null;
+    if (agentLinks[agentId]) return agentLinks[agentId];
+    const inbound = Object.entries(agentLinks).find(([, to]) => to === agentId);
     return inbound ? inbound[0] : null;
 }
 export function setLinkedAgent(targetId) { if (activeAgentId) agentLinks[activeAgentId] = targetId; }

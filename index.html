@@ -10,8 +10,8 @@
       script-src is 'self' with no inline allowance: there is no inline script on
       the page, no importmap (three.js is vendored with relative imports) and no
       inline event handlers. 'wasm-unsafe-eval' is required by onnxruntime-web to
-      compile the voice models; jsDelivr is required because onnxruntime and
-      moonshine-js load their own runtime assets from there.
+      compile the voice models; jsDelivr is required because onnxruntime
+      loads its own runtime assets from there.
 
       style-src keeps 'unsafe-inline': the entire CRT design is one inline <style>
       block plus inline style attributes throughout the markup, and inline styles
@@ -24,9 +24,10 @@
 
       worker-src lists jsDelivr even though the worker script itself is same-origin:
       Chrome checks a module worker's whole static import graph against worker-src,
-      not just the top-level worker URL. tts-worker.js imports onnxruntime-web from
-      there (directly and via vendor/supertonic-helper.js), so with worker-src 'self'
-      alone the worker fails to start and voice silently never initialises.
+      not just the top-level worker URL. comms/tts/supertonic/worker.js imports
+      onnxruntime-web from there (directly and via supertonic-helper.js), so with
+      worker-src 'self' alone the worker fails to start and voice silently never
+      initialises. comms/README.md lists which entries exist only for comms.
       Verified by bisection — script-src and connect-src do not cover this.
     -->
     <meta http-equiv="Content-Security-Policy" content="
@@ -42,8 +43,7 @@
             https://openrouter.ai
             https://huggingface.co
             https://*.hf.co
-            https://cdn.jsdelivr.net
-            https://download.moonshine.ai;
+            https://cdn.jsdelivr.net;
         base-uri 'none';
         form-action 'none';
         object-src 'none';
@@ -430,71 +430,6 @@
         .chat-subtext { font-size: 0.75em; color: #666; text-align: left; margin-top: 5px; }
 
         /* =========================================
-           RADIO & AUDIO MODULE
-           ========================================= */
-        .radio-wrapper { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; position: relative; }
-        .mute-switch-wrapper { display: flex; align-items: center; gap: 12px; margin-bottom: 2px; margin-right: 4px; }
-
-        #mute-status-text {
-            font-size: 0.75em; color: #666; font-weight: bold;
-            text-transform: uppercase; letter-spacing: 1px; transition: color 0.3s, text-shadow 0.3s;
-        }
-        #mute-status-text.enabled { color: #a3ffaa; text-shadow: 0 0 5px rgba(163,255,170,0.4); }
-        #mute-status-text.muted   { color: #ff5555; text-shadow: 0 0 5px rgba(255,85,85,0.4); }
-
-        .comm-module {
-            display: flex; align-items: center; gap: 15px; padding: 12px 20px;
-            background-color: #121212; border: 1px solid #000; border-radius: 8px;
-            box-shadow: inset 0 1px 1px rgba(255,255,255,0.05), 0 4px 15px rgba(0,0,0,0.8);
-            position: relative; overflow: hidden;
-            background-image:
-                radial-gradient(circle at 8px 8px, #000 2px, #333 3px, transparent 4px),
-                radial-gradient(circle at calc(100% - 8px) 8px, #000 2px, #333 3px, transparent 4px),
-                radial-gradient(circle at 8px calc(100% - 8px), #000 2px, #333 3px, transparent 4px),
-                radial-gradient(circle at calc(100% - 8px) calc(100% - 8px), #000 2px, #333 3px, transparent 4px);
-            opacity: 0.4; transition: opacity 0.5s;
-        }
-        .comm-module.active { opacity: 1; }
-
-        .speaker-grill {
-            width: 130px; height: 50px; background-color: #1a1a1a;
-            background-image: radial-gradient(circle, #000 45%, transparent 50%);
-            background-size: 5px 5px; border: 1px solid #000; border-radius: 2px;
-            box-shadow: inset 0 3px 10px rgba(0,0,0,0.8);
-        }
-
-        .btn-ptt {
-            width: 50px; height: 50px; display: block; border: 1px solid #000;
-            background: #444; cursor: not-allowed; transition: all 0.1s ease;
-            padding: 0; border-radius: 2px;
-            box-shadow: inset 0 1px 3px rgba(255,255,255,0.1), 0 2px 5px rgba(0,0,0,0.5);
-        }
-        .comm-module.active .btn-ptt {
-            background: #d4d4d4; cursor: pointer;
-            box-shadow: inset 0 1px 3px rgba(255,255,255,0.6), inset 0 -1px 3px rgba(0,0,0,0.2), 0 2px 5px rgba(0,0,0,0.5);
-        }
-        .btn-ptt:active, .btn-ptt.active {
-            background: #ffaa00 !important; border-color: #ffaa00; color: transparent; transform: scale(0.96);
-            box-shadow: inset 0 1px 5px rgba(0,0,0,0.3), 0 0 20px 5px rgba(255,102,0,0.7), 0 0 10px 2px rgba(255,150,0,0.5) !important;
-        }
-        .btn-ptt.muted {
-            background: #551111 !important; border-color: #ff5555;
-            box-shadow: inset 0 1px 3px rgba(0,0,0,0.8), 0 0 15px rgba(255,85,85,0.6) !important;
-            pointer-events: none; cursor: not-allowed; opacity: 0.85;
-        }
-        .btn-ptt.muted:active {
-            background: #551111 !important;
-            box-shadow: inset 0 1px 3px rgba(0,0,0,0.8), 0 0 15px rgba(255,85,85,0.6) !important;
-            transform: none;
-        }
-        .btn-ptt.asleep { pointer-events: none; cursor: not-allowed; }
-        .btn-ptt.asleep:active {
-            background: #444 !important;
-            box-shadow: inset 0 1px 3px rgba(255,255,255,0.1), 0 2px 5px rgba(0,0,0,0.5) !important;
-            transform: none;
-        }
-
-        /* =========================================
            TAPE PLAYER
            ========================================= */
         .tape-player {
@@ -734,12 +669,8 @@
             .config-actions { flex-direction: column; }
             .config-actions .btn { width: 100% !important; }
             input, textarea, button, .btn { font-size: 16px !important; }
-            .comm-module  { gap: 10px; padding: 8px 12px; }
-            .speaker-grill { width: 80px; height: 40px; }
-            .btn-ptt      { width: 40px; height: 40px; }
             .chat-header-top { align-items: center; margin-top: 10px; }
             .chat-status-area { padding-top: 0; }
-            .radio-wrapper { margin-top: 0; }
 
             /* Brighter tabs so they show through scanlines */
             #log-tab, #tape-tab, #model-tab { color: #a3ffaa; text-shadow: 0 0 8px rgba(163,255,170,0.8); border-color: #555; }
@@ -937,15 +868,8 @@
                                 <h2 id="chat-agent-title" style="margin-bottom: 2px;">INTERFACING WITH: </h2>
                                 <p id="link-indicator" style="display:none; color:#ffaa00; text-shadow: 0 0 6px rgba(255,170,0,0.5); margin: 0; font-size: 0.85em; letter-spacing: 1px; text-transform: uppercase;">LINKED TO: </p>
                             </div>
-                            <div class="radio-wrapper">
-                                <div class="mute-switch-wrapper">
-                                    <span id="mute-status-text">COMMS: SLEEP</span>
-                                </div>
-                                <div class="comm-module" id="comm-module">
-                                    <div class="speaker-grill"></div>
-                                    <button id="btn-ptt" class="btn-ptt asleep" title="Push To Talk"></button>
-                                </div>
-                            </div>
+                            <!-- Filled and styled by comms/, see comms/README.md -->
+                            <div id="comms-root"></div>
                         </div>
                         <hr>
                     </div>
@@ -968,7 +892,6 @@
                         </div>
                     </div>
                     <div class="chat-subtext">Type <span style="color: #aaa;">/</span> to view commands.</div>
-                    <div class="chat-subtext">Say <span style="color: #aaa;">"Clear"</span> to reset voice message buffer.</div>
                 </div>
 
                 <div class="footer" id="main-footer">

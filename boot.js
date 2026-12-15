@@ -9,7 +9,6 @@ import {
 import { openChatInterface } from './chat.js';
 import { initMusicPlayer } from './panels/music-player.js';
 import { initModelViewer, loadAgentModel, unloadAgentModel, handleResize as modelViewerResize, MODEL_REGISTRY } from './panels/model-viewer.js';
-import './audio.js'; // registers PTT listeners
 
 // ============================================================================
 // CSP REPORTING
@@ -21,7 +20,7 @@ import './audio.js'; // registers PTT listeners
 //
 // Note the blind spot: a module worker whose *import graph* is refused reports
 // nothing here, because the violation happens inside the worker and the worker
-// never runs to report it. audio.js covers that case at its own catch site.
+// never runs to report it. comms/tts/supertonic/engine.js covers that case.
 document.addEventListener('securitypolicyviolation', (e) => {
     // Chrome reports the granular directive (script-src-elem, style-src-attr).
     // The policy only spells out the base ones, so point at the line that

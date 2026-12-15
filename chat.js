@@ -10,9 +10,9 @@ import {
     activeAgentId, setActiveAgentId,
     gridScrollPosition,
     isWaitingForResponse, setIsWaiting,
-    readChatLog, buildRequestTarget, isKnownAgent, makeSpan
+    readChatLog, buildRequestTarget, requestTranscription, isKnownAgent, makeSpan, isMobile
 } from './core.js';
-import { isRadioInitialized, isMuted, stopTTS, playTTS, handleRadioCommand } from './audio.js';
+import { comms, connectComms } from './comms-bridge.js';
 
 // ============================================================================
 // DOM REFS
@@ -30,32 +30,46 @@ const chatTitle      = document.getElementById('chat-agent-title');
 const chatInput      = document.getElementById('chat-input');
 const btnSendChat    = document.getElementById('btn-send-chat');
 const btnBackGrid    = document.getElementById('btn-back-grid');
-const pttBtn         = document.getElementById('btn-ptt');
 const linkIndicator  = document.getElementById('link-indicator');
 const cmdAutocomplete = document.getElementById('cmd-autocomplete');
 const cmdGhost       = document.getElementById('cmd-ghost');
+
+// Comms-related wording that belongs to the chat: it is saved in, or read from,
+// the chat log and the input.
+const COMMS_ON_MSG      = 'Radio communication enabled.';
+const COMMS_OFF_MSG     = 'Radio communication disabled.';
+const INPUT_PLACEHOLDER = chatInput.placeholder;
+const LISTENING_TEXT    = '[ LISTENING... ]';
+const TRANSCRIBING_TEXT = '[ TRANSCRIBING... ]';
+
+// A transcript that arrived while a typed message was still in flight. There is
+// never more than one: push-to-talk can't start while a reply is pending.
+let queuedVoice = null;
 
 // ============================================================================
 // INPUT LOCKING
 // ============================================================================
 export function lockInput() {
     setIsWaiting(true);
-    document.body.dataset.waiting = 'true';
     btnSendChat.disabled      = true;
     btnSendChat.style.opacity = '0.35';
     btnSendChat.style.cursor  = 'not-allowed';
-    if (isRadioInitialized && !isMuted) pttBtn.classList.add('muted');
+    comms.setBusy(true);
 }
 
 export function unlockInput() {
     setIsWaiting(false);
-    document.body.dataset.waiting = '';
     btnSendChat.disabled      = false;
     btnSendChat.style.opacity = '';
     btnSendChat.style.cursor  = '';
-    if (isRadioInitialized && !isMuted) pttBtn.classList.remove('muted');
+    comms.setBusy(false);
     updateSendButton();
     chatInput.focus();
+    if (queuedVoice) {
+        const { agentId, text } = queuedVoice;
+        queuedVoice = null;
+        sendMessage(agentId, text);
+    }
 }
 
 // ============================================================================
@@ -128,8 +142,8 @@ function deliver(ownerId, sender, text, color) {
     renderMessage(sender, text, other ? getAgentColor(sender) : color, null, other);
 }
 
-function speakIfViewing(agentIds, text, profile) {
-    if (agentIds.includes(activeAgentId)) playTTS(text, profile.voice, profile.detune);
+function speakIfViewing(agentIds, speakerId, text) {
+    if (agentIds.includes(activeAgentId)) comms.speak(speakerId, text);
 }
 
 export function removeMessage(id) {
@@ -210,13 +224,13 @@ export function openChatInterface(agentId, pushHistory = true) {
     }
 
     // Desync: comms
-    if (isMuted || !isRadioInitialized) {
+    if (!comms.isEnabled()) {
         const logs = readChatLog(agentId);
         const lastCommsMsg = [...logs].reverse().find(m =>
-            m.sender === 'SYSTEM' && (m.text === 'Radio communication enabled.' || m.text === 'Radio communication disabled.')
+            m.sender === 'SYSTEM' && (m.text === COMMS_ON_MSG || m.text === COMMS_OFF_MSG)
         );
-        if (lastCommsMsg && lastCommsMsg.text === 'Radio communication enabled.') {
-            addMessageToChat("SYSTEM", "Radio communication disabled.", "#a3ffaa");
+        if (lastCommsMsg && lastCommsMsg.text === COMMS_ON_MSG) {
+            addMessageToChat("SYSTEM", COMMS_OFF_MSG, SYSTEM_COLOR);
         }
     }
 
@@ -226,7 +240,7 @@ export function openChatInterface(agentId, pushHistory = true) {
 
 function closeChatInterface() {
     setActiveAgentId(null);
-    stopTTS();
+    comms.stopSpeaking();
     updateSendButton();
     chatInterface.style.display   = 'none';
     mainHeader.style.display      = 'block';
@@ -322,7 +336,7 @@ async function handleSend() {
     if (!activeAgentId || isWaitingForResponse) return;
     const linkedAgentId = getLinkedAgent();
     const text          = chatInput.value.trim();
-    if (!text || text === "[ BUFFER PURGED ]") return;
+    if (!text) return;
 
     if (text.startsWith("/")) {
         const cmd = text.toLowerCase();
@@ -359,8 +373,8 @@ async function handleSend() {
             return;
         }
 
-        if (cmd === "/comms enable")  { handleRadioCommand(true);  return; }
-        if (cmd === "/comms disable") { handleRadioCommand(false); return; }
+        if (cmd === "/comms enable")  { comms.setEnabled(true);  return; }
+        if (cmd === "/comms disable") { comms.setEnabled(false); return; }
 
         if (cmd === "/link") { sysLog("No agent specified. Use /link [agent].", "err"); return; }
 
@@ -402,27 +416,33 @@ async function handleSend() {
     }
 
     // Regular message
-    const agentId = activeAgentId;
-    addMessageToChat('USER', text, '#ffffff');
-    sysLog(`Operator sent transmission to Agent ${activeAgentId}.`);
     chatInput.value = '';
     updateGhost();
+    await sendMessage(activeAgentId, text);
+}
+
+// Typed and spoken messages both end up here. A transcript can land after the
+// operator has left, so this names its agent and never reads activeAgentId for it.
+async function sendMessage(agentId, text) {
+    const linkedAgentId = getLinkedAgent(agentId);
+    deliver(agentId, 'USER', text, '#ffffff');
+    sysLog(`Operator sent transmission to Agent ${agentId}.`);
     lockInput();
 
     const agentProfile   = agentProfiles[agentId];
     const typingId       = "type-" + Date.now();
-    renderConnecting(typingId);
+    if (activeAgentId === agentId) renderConnecting(typingId);
 
     const model          = localStorage.getItem('or_model') || defaultModel;
     const opNameRaw      = localStorage.getItem('cfg_op_name') || "Operator";
     const userInfo       = localStorage.getItem('cfg_user_info') || "No background.";
-    const logHistory     = readChatLog(activeAgentId);
+    const logHistory     = readChatLog(agentId);
     const currentDateTime = new Date().toLocaleString('en-US', { hour12: false });
     const { endpoint, headers } = buildRequestTarget();
 
     const loreSection        = buildLore((logHistory.slice(-10).map(m => m.text).join(" ") + " " + text).toLowerCase());
-    const combinedSystemPrompt = buildAgentSysPrompt(activeAgentId, linkedAgentId, opNameRaw, userInfo, loreSection, currentDateTime);
-    const apiMessages        = [{ role: "system", content: combinedSystemPrompt }, ...buildApiMsgsFromLog(logHistory.slice(-200), activeAgentId)];
+    const combinedSystemPrompt = buildAgentSysPrompt(agentId, linkedAgentId, opNameRaw, userInfo, loreSection, currentDateTime);
+    const apiMessages        = [{ role: "system", content: combinedSystemPrompt }, ...buildApiMsgsFromLog(logHistory.slice(-200), agentId)];
 
     let responseText;
     try {
@@ -438,7 +458,7 @@ async function handleSend() {
     removeMessage(typingId);
     deliver(agentId, agentId, responseText, agentProfile.color);
     sysLog(`Agent ${agentId} responded.`);
-    speakIfViewing([agentId, linkedAgentId].filter(Boolean), responseText, agentProfile);
+    speakIfViewing([agentId, linkedAgentId].filter(Boolean), agentId, responseText);
 
     if (linkedAgentId) {
         deliver(linkedAgentId, 'USER', text, '#ffffff');
@@ -466,7 +486,7 @@ async function handleSend() {
         deliver(linkedAgentId, linkedAgentId, lText, agentProfiles[linkedAgentId].color);
         deliver(agentId, linkedAgentId, lText, agentProfiles[linkedAgentId].color);
         sysLog(`Agent ${linkedAgentId} responded.`);
-        speakIfViewing([agentId, linkedAgentId], lText, agentProfiles[linkedAgentId]);
+        speakIfViewing([agentId, linkedAgentId], linkedAgentId, lText);
     }
 
     unlockInput();
@@ -513,7 +533,7 @@ async function handleLink() {
     deliver(linkedAgentId, linkedAgentId, linkedResponse, agentProfiles[linkedAgentId].color);
     deliver(agentId, linkedAgentId, linkedResponse, agentProfiles[linkedAgentId].color);
     sysLog(`Agent ${linkedAgentId} transmitted to ${agentId}.`);
-    speakIfViewing([agentId, linkedAgentId], linkedResponse, agentProfiles[linkedAgentId]);
+    speakIfViewing([agentId, linkedAgentId], linkedAgentId, linkedResponse);
 
     // Step 2: active agent responds
     const activeLog    = readChatLog(agentId);
@@ -537,7 +557,7 @@ async function handleLink() {
     deliver(agentId, agentId, activeResponse, agentProfiles[agentId].color);
     deliver(linkedAgentId, agentId, activeResponse, agentProfiles[agentId].color);
     sysLog(`Agent ${agentId} responded to ${linkedAgentId}.`);
-    speakIfViewing([agentId, linkedAgentId], activeResponse, agentProfiles[agentId]);
+    speakIfViewing([agentId, linkedAgentId], agentId, activeResponse);
 
     restoreInput();
 }
@@ -591,8 +611,50 @@ document.addEventListener('nav-close-chat', closeChatInterface);
 // Browser forward button to chat (no history push — already in stack)
 document.addEventListener('nav-open-chat', (e) => openChatInterface(e.detail.agentId, false));
 
-// Audio module: comms enabled/disabled → add system message
-document.addEventListener('add-system-msg', (e) => addMessageToChat("SYSTEM", e.detail.text, e.detail.color));
+// ============================================================================
+// DICTATION
+// ============================================================================
+// One push-to-talk message. It belongs to the agent on screen at press. Nothing
+// here locks the chat, so comms that hang cost the voice message and no more.
+// Spoken text goes straight to sendMessage and can never run a command.
+function beginDictation() {
+    if (!activeAgentId || isWaitingForResponse) return null;
+    const agentId = activeAgentId;
 
-// PTT release → trigger send
-document.addEventListener('ptt-send', () => handleSend());
+    // Empty, so the placeholder shows
+    chatInput.value = '';
+    updateGhost();
+    hideAutocomplete();
+    updateSendButton();
+
+    const show = (text) => { chatInput.placeholder = text; };
+    return {
+        listening:    () => show(LISTENING_TEXT),
+        transcribing: () => show(TRANSCRIBING_TEXT),
+        cancel:       () => show(INPUT_PLACEHOLDER),
+        fail(reason) {
+            show(INPUT_PLACEHOLDER);
+            if (activeAgentId === agentId) renderMessage('SYSTEM', reason, '#ff5555');
+        },
+        send(text) {
+            show(INPUT_PLACEHOLDER);
+            if (isWaitingForResponse) queuedVoice = { agentId, text };
+            else sendMessage(agentId, text);
+        },
+    };
+}
+
+// ============================================================================
+// COMMS HOST
+// ============================================================================
+// Everything comms may touch on this site. It gets nothing else, so anything it
+// turns out to need is added here and in comms/README.md.
+connectComms({
+    mount:     document.getElementById('comms-root'),
+    log:       sysLog,
+    isMobile:  () => isMobile,
+    isBusy:    () => isWaitingForResponse,
+    announce:  (on) => addMessageToChat("SYSTEM", on ? COMMS_ON_MSG : COMMS_OFF_MSG, SYSTEM_COLOR),
+    dictation: { begin: beginDictation },
+    requestTranscription,
+});
