@@ -6,13 +6,13 @@ import {
     getLinkedAgent, setLinkedAgent, clearLinkedAgent,
     getAgentColor, getLinkUIColor,
     buildLore, buildApiMsgsFromLog, buildAgentSysPrompt, callAPI,
-    saveToAgentLog, stripPrefix, defaultProxyUrl, defaultModel,
+    saveToAgentLog, defaultModel,
     activeAgentId, setActiveAgentId,
-    gridScrollPosition, setGridScrollPosition,
+    gridScrollPosition,
     isWaitingForResponse, setIsWaiting,
     readChatLog, buildRequestTarget, isKnownAgent, makeSpan
 } from './core.js';
-import { isRadioInitialized, isMuted, stopTTS, playTTS, handleRadioCommand, lastMoonshineText } from './audio.js';
+import { isRadioInitialized, isMuted, stopTTS, playTTS, handleRadioCommand } from './audio.js';
 
 // ============================================================================
 // DOM REFS
@@ -23,6 +23,7 @@ const mainFooter     = document.getElementById('main-footer');
 const agentGrid      = document.getElementById('agent-grid');
 const blacksiteBanner = document.getElementById('blacksite-banner');
 const btnOpenConfig  = document.getElementById('btn-open-config');
+const configPanel    = document.getElementById('config-interface');
 const chatInterface  = document.getElementById('chat-interface');
 const chatHistory    = document.getElementById('chat-history');
 const chatTitle      = document.getElementById('chat-agent-title');
@@ -117,6 +118,20 @@ export function addMessageToChat(sender, text, color) {
     saveToAgentLog(activeAgentId, sender, text, color);
 }
 
+// A request can outlive the view that started it: the operator may go back to
+// the grid or open another agent before the reply lands. Anything after an
+// await names the log it belongs to, and never reads activeAgentId for that.
+function deliver(ownerId, sender, text, color) {
+    saveToAgentLog(ownerId, sender, text, color);
+    if (activeAgentId !== ownerId) return;
+    const other = sender !== ownerId && sender !== 'USER' && sender !== 'SYSTEM';
+    renderMessage(sender, text, other ? getAgentColor(sender) : color, null, other);
+}
+
+function speakIfViewing(agentIds, text, profile) {
+    if (agentIds.includes(activeAgentId)) playTTS(text, profile.voice, profile.detune);
+}
+
 export function removeMessage(id) {
     const el = document.getElementById(id);
     if (el) el.remove();
@@ -165,6 +180,7 @@ export function openChatInterface(agentId, pushHistory = true) {
     // anything not in the roster would sail straight into a null profile lookup.
     if (!isKnownAgent(agentId)) { sysLog(`Unknown agent: ${agentId}`, "err"); return; }
     setActiveAgentId(agentId);
+    configPanel.style.display   = 'none';   // VALA can be opened from over the config panel
     mainHeader.style.display    = 'none';
     mainFooter.style.display    = 'none';
     agentGrid.style.display     = 'none';
@@ -204,11 +220,11 @@ export function openChatInterface(agentId, pushHistory = true) {
         }
     }
 
+    document.dispatchEvent(new CustomEvent('chat-opened', { detail: { agentId } }));
     chatInput.focus();
 }
 
-btnBackGrid.addEventListener('click', () => {
-    sysLog("Operator returned to Agent Directory.");
+function closeChatInterface() {
     setActiveAgentId(null);
     stopTTS();
     updateSendButton();
@@ -222,6 +238,11 @@ btnBackGrid.addEventListener('click', () => {
     screenEl.scrollTop           = gridScrollPosition;
     // Model viewer is only valid while an evaluation is open — boot.js resets it
     document.dispatchEvent(new CustomEvent('chat-closed'));
+}
+
+btnBackGrid.addEventListener('click', () => {
+    sysLog("Operator returned to Agent Directory.");
+    closeChatInterface();
     history.replaceState({ view: 'grid' }, '');
 });
 
@@ -381,16 +402,14 @@ async function handleSend() {
     }
 
     // Regular message
-    // reset lastMoonshineText via audio module
-    document.dispatchEvent(new CustomEvent('reset-moonshine-text'));
-
+    const agentId = activeAgentId;
     addMessageToChat('USER', text, '#ffffff');
     sysLog(`Operator sent transmission to Agent ${activeAgentId}.`);
     chatInput.value = '';
     updateGhost();
     lockInput();
 
-    const agentProfile   = agentProfiles[activeAgentId];
+    const agentProfile   = agentProfiles[agentId];
     const typingId       = "type-" + Date.now();
     renderConnecting(typingId);
 
@@ -410,45 +429,44 @@ async function handleSend() {
         responseText = await callAPI(endpoint, headers, { model, messages: apiMessages }, () => markReconnecting(typingId));
     } catch {
         removeMessage(typingId);
-        addMessageToChat("SYSTEM", "Connection lost. Transmission failed.", "#ff5555");
-        sysLog(`Connection error communicating with Agent ${activeAgentId}.`, "err");
+        deliver(agentId, "SYSTEM", "Connection lost. Transmission failed.", "#ff5555");
+        sysLog(`Connection error communicating with Agent ${agentId}.`, "err");
         unlockInput();
         return;
     }
 
     removeMessage(typingId);
-    addMessageToChat(activeAgentId, responseText, agentProfile.color);
-    sysLog(`Agent ${activeAgentId} responded.`);
-    playTTS(responseText, agentProfile.voice, agentProfile.detune);
+    deliver(agentId, agentId, responseText, agentProfile.color);
+    sysLog(`Agent ${agentId} responded.`);
+    speakIfViewing([agentId, linkedAgentId].filter(Boolean), responseText, agentProfile);
 
     if (linkedAgentId) {
-        saveToAgentLog(linkedAgentId, 'USER', text, '#ffffff');
-        saveToAgentLog(linkedAgentId, activeAgentId, responseText, agentProfile.color);
+        deliver(linkedAgentId, 'USER', text, '#ffffff');
+        deliver(linkedAgentId, agentId, responseText, agentProfile.color);
 
         const linkedLog       = readChatLog(linkedAgentId);
-        const linkedSysPrompt = buildAgentSysPrompt(linkedAgentId, activeAgentId, opNameRaw, userInfo, buildLore(linkedLog.slice(-10).map(m => m.text).join(" ")), currentDateTime);
+        const linkedSysPrompt = buildAgentSysPrompt(linkedAgentId, agentId, opNameRaw, userInfo, buildLore(linkedLog.slice(-10).map(m => m.text).join(" ")), currentDateTime);
         const linkedApiMessages = [{ role: "system", content: linkedSysPrompt }, ...buildApiMsgsFromLog(linkedLog.slice(-200), linkedAgentId)];
 
         const linkedTypingId = "lnk-op-" + Date.now();
-        renderConnecting(linkedTypingId, true);
+        if (activeAgentId === agentId) renderConnecting(linkedTypingId, true);
 
         let lText;
         try {
             lText = await callAPI(endpoint, headers, { model, messages: linkedApiMessages }, () => markReconnecting(linkedTypingId));
         } catch {
             removeMessage(linkedTypingId);
-            renderMessage("SYSTEM", `Connection lost. ${linkedAgentId} did not respond.`, "#ff5555");
+            if (activeAgentId === agentId) renderMessage("SYSTEM", `Connection lost. ${linkedAgentId} did not respond.`, "#ff5555");
             sysLog(`Connection error communicating with Agent ${linkedAgentId}.`, "err");
             unlockInput();
             return;
         }
 
         removeMessage(linkedTypingId);
-        renderRightMessage(linkedAgentId, lText, getAgentColor(linkedAgentId));
-        saveToAgentLog(linkedAgentId, linkedAgentId, lText, agentProfiles[linkedAgentId].color);
-        saveToAgentLog(activeAgentId, linkedAgentId, lText, agentProfiles[linkedAgentId].color);
+        deliver(linkedAgentId, linkedAgentId, lText, agentProfiles[linkedAgentId].color);
+        deliver(agentId, linkedAgentId, lText, agentProfiles[linkedAgentId].color);
         sysLog(`Agent ${linkedAgentId} responded.`);
-        playTTS(lText, agentProfiles[linkedAgentId].voice, agentProfiles[linkedAgentId].detune);
+        speakIfViewing([agentId, linkedAgentId], lText, agentProfiles[linkedAgentId]);
     }
 
     unlockInput();
@@ -460,6 +478,7 @@ async function handleSend() {
 async function handleLink() {
     if (!activeAgentId || !getLinkedAgent() || isWaitingForResponse) return;
     const linkedAgentId = getLinkedAgent();
+    const agentId       = activeAgentId;
 
     lockInput();
     btnSendChat.textContent = '[ ... ]';
@@ -474,8 +493,8 @@ async function handleLink() {
 
     // Step 1: linked agent speaks
     const linkedLog    = readChatLog(linkedAgentId);
-    const linkedSysPrompt = buildAgentSysPrompt(linkedAgentId, activeAgentId, opNameRaw, userInfo, buildLore(linkedLog.slice(-10).map(m => m.text).join(" ")), currentDateTime);
-    const linkedApiMsgs   = [{ role: "system", content: linkedSysPrompt }, ...buildApiMsgsFromLog(linkedLog, linkedAgentId)];
+    const linkedSysPrompt = buildAgentSysPrompt(linkedAgentId, agentId, opNameRaw, userInfo, buildLore(linkedLog.slice(-10).map(m => m.text).join(" ")), currentDateTime);
+    const linkedApiMsgs   = [{ role: "system", content: linkedSysPrompt }, ...buildApiMsgsFromLog(linkedLog.slice(-200), linkedAgentId)];
 
     const linkedTypingId = "lnk-t-" + Date.now();
     renderConnecting(linkedTypingId, true);
@@ -485,42 +504,40 @@ async function handleLink() {
         linkedResponse = await callAPI(endpoint, headers, { model, messages: linkedApiMsgs }, () => markReconnecting(linkedTypingId));
     } catch {
         removeMessage(linkedTypingId);
-        renderMessage("SYSTEM", `Connection lost. ${linkedAgentId} did not respond.`, "#ff5555");
+        if (activeAgentId === agentId) renderMessage("SYSTEM", `Connection lost. ${linkedAgentId} did not respond.`, "#ff5555");
         sysLog(`Link error: ${linkedAgentId} failed to respond.`, "err");
         restoreInput(); return;
     }
 
     removeMessage(linkedTypingId);
-    renderRightMessage(linkedAgentId, linkedResponse, getAgentColor(linkedAgentId));
-    saveToAgentLog(linkedAgentId, linkedAgentId, linkedResponse, agentProfiles[linkedAgentId].color);
-    saveToAgentLog(activeAgentId, linkedAgentId, linkedResponse, agentProfiles[linkedAgentId].color);
-    sysLog(`Agent ${linkedAgentId} transmitted to ${activeAgentId}.`);
-    playTTS(linkedResponse, agentProfiles[linkedAgentId].voice, agentProfiles[linkedAgentId].detune);
+    deliver(linkedAgentId, linkedAgentId, linkedResponse, agentProfiles[linkedAgentId].color);
+    deliver(agentId, linkedAgentId, linkedResponse, agentProfiles[linkedAgentId].color);
+    sysLog(`Agent ${linkedAgentId} transmitted to ${agentId}.`);
+    speakIfViewing([agentId, linkedAgentId], linkedResponse, agentProfiles[linkedAgentId]);
 
     // Step 2: active agent responds
-    const activeLog    = readChatLog(activeAgentId);
-    const activeSysPrompt = buildAgentSysPrompt(activeAgentId, linkedAgentId, opNameRaw, userInfo, buildLore(activeLog.slice(-10).map(m => m.text).join(" ")), currentDateTime);
-    const activeApiMsgs   = [{ role: "system", content: activeSysPrompt }, ...buildApiMsgsFromLog(activeLog, activeAgentId)];
+    const activeLog    = readChatLog(agentId);
+    const activeSysPrompt = buildAgentSysPrompt(agentId, linkedAgentId, opNameRaw, userInfo, buildLore(activeLog.slice(-10).map(m => m.text).join(" ")), currentDateTime);
+    const activeApiMsgs   = [{ role: "system", content: activeSysPrompt }, ...buildApiMsgsFromLog(activeLog.slice(-200), agentId)];
 
     const activeTypingId = "act-t-" + Date.now();
-    renderConnecting(activeTypingId);
+    if (activeAgentId === agentId) renderConnecting(activeTypingId);
 
     let activeResponse;
     try {
         activeResponse = await callAPI(endpoint, headers, { model, messages: activeApiMsgs }, () => markReconnecting(activeTypingId));
     } catch {
         removeMessage(activeTypingId);
-        renderMessage("SYSTEM", `Connection lost. ${activeAgentId} did not respond.`, "#ff5555");
-        sysLog(`Link error: ${activeAgentId} failed to respond.`, "err");
+        if (activeAgentId === agentId) renderMessage("SYSTEM", `Connection lost. ${agentId} did not respond.`, "#ff5555");
+        sysLog(`Link error: ${agentId} failed to respond.`, "err");
         restoreInput(); return;
     }
 
     removeMessage(activeTypingId);
-    renderMessage(activeAgentId, activeResponse, agentProfiles[activeAgentId].color);
-    saveToAgentLog(activeAgentId, activeAgentId, activeResponse, agentProfiles[activeAgentId].color);
-    saveToAgentLog(linkedAgentId, activeAgentId, activeResponse, agentProfiles[activeAgentId].color);
-    sysLog(`Agent ${activeAgentId} responded to ${linkedAgentId}.`);
-    playTTS(activeResponse, agentProfiles[activeAgentId].voice, agentProfiles[activeAgentId].detune);
+    deliver(agentId, agentId, activeResponse, agentProfiles[agentId].color);
+    deliver(linkedAgentId, agentId, activeResponse, agentProfiles[agentId].color);
+    sysLog(`Agent ${agentId} responded to ${linkedAgentId}.`);
+    speakIfViewing([agentId, linkedAgentId], activeResponse, agentProfiles[agentId]);
 
     restoreInput();
 }
@@ -567,6 +584,10 @@ document.addEventListener('open-chat', (e) => openChatInterface(e.detail.agentId
 // Browser back button from chat → grid
 document.addEventListener('nav-back-to-grid', () => btnBackGrid.click());
 
+// History moved to a non-chat view that is not the grid — close, but leave the
+// history entry we just landed on alone
+document.addEventListener('nav-close-chat', closeChatInterface);
+
 // Browser forward button to chat (no history push — already in stack)
 document.addEventListener('nav-open-chat', (e) => openChatInterface(e.detail.agentId, false));
 
@@ -575,9 +596,3 @@ document.addEventListener('add-system-msg', (e) => addMessageToChat("SYSTEM", e.
 
 // PTT release → trigger send
 document.addEventListener('ptt-send', () => handleSend());
-
-// PTT reset moonshine text
-document.addEventListener('reset-moonshine-text', () => {
-    // lastMoonshineText is managed in audio.js; reset via its own module state
-    // audio.js clears it on PTT start already; this event is a no-op here
-});

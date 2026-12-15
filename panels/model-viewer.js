@@ -1,7 +1,7 @@
 // ============================================================================
 // MODEL VIEWER — Three.js 3D model panel with CRT post-processing
 // ============================================================================
-// Three.js is vendored under vendor/three/ — see vendor/three/README.md. Imports
+// Three.js is vendored under vendor/three/ — see vendor/README.md. Imports
 // are relative rather than bare so the page needs no inline <script type="importmap">,
 // which lets the CSP stay at script-src 'self' with no inline allowance.
 import * as THREE from '../vendor/three/build/three.module.js';
@@ -35,20 +35,21 @@ let currentModel   = null;
 let clock          = null;
 let animFrameId    = null;
 let wrapperEl      = null;
+let viewerEls      = [];     // moved as a set between side panel and drawer
+let modelAgentId   = null;   // loaded, or loading
 let loadToken      = 0;   // invalidates in-flight loads when the viewer is unloaded
 
 // ============================================================================
 // INIT — lazy, called once when the MODEL tab is first opened
 // ============================================================================
 export function initModelViewer(container) {
-    if (initialized) { handleResize(); return; }
+    if (initialized) {
+        if (wrapperEl.parentNode !== container) mountViewer(container);
+        handleResize();
+        return;
+    }
     initialized = true;
     clock = new THREE.Clock();
-
-    container.style.flexDirection = 'column';
-    container.style.gap           = '0';
-    container.style.padding       = '1.5vw';
-    container.style.overflow      = 'hidden';
 
     // -- Canvas wrapper (takes remaining space)
     wrapperEl = document.createElement('div');
@@ -82,8 +83,6 @@ export function initModelViewer(container) {
     loadOverlay.style.display = 'none';
     wrapperEl.appendChild(loadOverlay);
 
-    container.appendChild(wrapperEl);
-
     // -- Info bar
     const infoBar = document.createElement('div');
     infoBar.style.cssText = `
@@ -97,9 +96,6 @@ export function initModelViewer(container) {
         <span id="mv-label">UNIT: NONE</span>
         <span id="mv-status">IDLE</span>
     `;
-    container.appendChild(infoBar);
-
-
 
     // -- Controls hint
     const hint = document.createElement('div');
@@ -111,13 +107,22 @@ export function initModelViewer(container) {
     hint.textContent = onMobile
         ? 'DRAG: ROTATE  //  PINCH: ZOOM  //  TWO-FINGER DRAG: PAN'
         : 'DRAG: ROTATE  //  SCROLL: ZOOM  //  RIGHT-DRAG: PAN';
-    container.appendChild(hint);
+    viewerEls = [wrapperEl, infoBar, hint];
+    mountViewer(container);
 
     // ---- Three.js ----
     const W = wrapperEl.clientWidth  || 300;
     const H = wrapperEl.clientHeight || 300;
 
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    try {
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    } catch (err) {
+        // boot.js calls this before it registers the history router, so it must
+        // not throw. A null scene already turns every load into a no-op.
+        console.error('[MODEL VIEWER] WebGL unavailable:', err);
+        infoBar.querySelector('#mv-status').textContent = 'UNAVAILABLE';
+        return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(W, H);
     renderer.shadowMap.enabled = true;
@@ -246,10 +251,19 @@ export function initModelViewer(container) {
     // Render loop
     (function animate() {
         animFrameId = requestAnimationFrame(animate);
+        if (!wrapperEl.clientWidth) return;   // hidden tab — nothing to draw
         controls.update();
         if (filmPass) filmPass.uniforms.time.value = clock.getElapsedTime();
         composer.render();
     })();
+}
+
+function mountViewer(container) {
+    container.style.flexDirection = 'column';
+    container.style.gap           = '0';
+    container.style.padding       = '1.5vw';
+    container.style.overflow      = 'hidden';
+    container.append(...viewerEls);
 }
 
 // ============================================================================
@@ -276,8 +290,11 @@ function disposeGltf(root) {
     root.traverse(child => {
         if (child.isMesh) {
             child.geometry?.dispose();
-            if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
-            else child.material?.dispose();
+            [].concat(child.material ?? []).forEach(m => {
+                // material.dispose() does not release the textures it points at
+                Object.values(m).forEach(v => { if (v?.isTexture) v.dispose(); });
+                m.dispose();
+            });
         }
     });
 }
@@ -294,7 +311,8 @@ function disposeCurrentModel() {
 // ============================================================================
 export function unloadAgentModel() {
     loadToken++;              // any in-flight load is now stale
-    if (!initialized) return;
+    modelAgentId = null;
+    if (!scene) return;
 
     disposeCurrentModel();
 
@@ -306,7 +324,6 @@ export function unloadAgentModel() {
     }
 
     // Reset UI chrome
-    document.querySelectorAll('.mv-agent-btn').forEach(b => b.classList.remove('active'));
     const label   = document.getElementById('mv-label');
     const status  = document.getElementById('mv-status');
     const overlay = document.getElementById('mv-load-overlay');
@@ -324,12 +341,10 @@ export async function loadAgentModel(agentId) {
     const status = document.getElementById('mv-status');
     const overlay = document.getElementById('mv-load-overlay');
 
-    if (!path || !scene) return;
+    if (!path || !scene || modelAgentId === agentId) return;
+    modelAgentId = agentId;
 
     // Update UI
-    document.querySelectorAll('.mv-agent-btn').forEach(b => {
-        b.classList.toggle('active', b.dataset.agentId === agentId);
-    });
     if (label)  label.textContent  = `UNIT: ${agentId}`;
     if (status) { status.textContent = 'SYNCING...'; status.style.color = '#ffaa00'; }
     if (overlay){ overlay.style.display = 'flex'; overlay.textContent = 'LOADING MODEL...'; }
@@ -398,6 +413,7 @@ export async function loadAgentModel(agentId) {
 
     } catch (err) {
         if (token !== loadToken) return;   // stale failure — viewer already reset
+        modelAgentId = null;
         console.error('[MODEL VIEWER] Failed to load:', path, err);
         if (overlay) { overlay.style.display = 'flex'; overlay.textContent = 'ERROR: MODEL NOT FOUND'; }
         if (status)  { status.textContent = 'ERROR'; status.style.color = '#ff5555'; }

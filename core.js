@@ -12,10 +12,10 @@ window.addEventListener('resize', () => { isMobile = computeIsMobile(); });
 export const defaultProxyUrl = "https://proxy.prxjectdive.workers.dev/";
 export const defaultModel    = "nvidia/nemotron-3-ultra-550b-a55b:free";
 // Reached only on the final retry, when the shared free pool behind the default
-// model has already dropped two requests in a row. The 120B slug is saturated
-// far less often, so the rare conversation that gets this far still gets an
-// answer. Smaller model, but a reply beats a dead terminal.
-export const fallbackModel   = "nvidia/nemotron-3-super-120b-a12b:free";
+// model has already dropped two requests in a row. 3.5 Super writes a little
+// more static than Ultra, but a usable reply beats a dead terminal. The Worker's
+// ALLOWED_MODELS must list this slug too.
+export const fallbackModel   = "nvidia/nemotron-3.5-super-vl:free";
 
 export let gridScrollPosition  = 0;
 export let activeAgentId       = null;
@@ -245,9 +245,21 @@ export function getLinkUIColor() {
 // ============================================================================
 // LLM UTILITIES
 // ============================================================================
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+// Models sometimes echo the "NAME: " transcript format back. Only known speaker
+// labels are stripped — "Listen: ..." and "12:30 ..." are dialogue.
+const SPEAKER_LABELS = [
+    ...Object.keys(agentProfiles),
+    'DIVE', 'SOL', 'SKIN', 'X8G', 'THE INVENTOR', 'INVENTOR',
+    'OPERATOR', 'SYSTEM', 'USER', 'ASSISTANT', 'AGENT', 'AI',
+];
+
 export function stripPrefix(text) {
     let result = text.trim();
-    const pattern = /^\s*(\[[^\]]+\]|[\w\d\-]+)\s*:\s*/i;
+    const opName  = (localStorage.getItem('cfg_op_name') || '').trim();
+    const labels  = [...SPEAKER_LABELS, opName].filter(Boolean).map(escapeRegExp).join('|');
+    const pattern = new RegExp(`^\\s*(\\[[^\\]]+\\]|${labels})\\s*:\\s*`, 'i');
     let prev;
     do { prev = result; result = result.replace(pattern, '').trim(); } while (result !== prev);
     return result;
@@ -262,11 +274,17 @@ export function collapseRoles(msgs) {
     }, []);
 }
 
+// Whole words, optionally plural — a plain substring test found SOL in "solve"
+// and SKIN in "asking". No lookbehind: Safari before 16.4 cannot parse it.
+function mentions(text, keyword) {
+    return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(keyword)}(?:e?s)?(?![a-z0-9])`, 'i').test(text);
+}
+
 export function buildLore(scanText) {
     const entries = Array.isArray(window.lorebook) ? window.lorebook : [];
     const matched = entries
         .filter(e => Array.isArray(e?.keywords) && typeof e.content === 'string')
-        .filter(e => e.keywords.some(kw => scanText.toLowerCase().includes(String(kw).toLowerCase())))
+        .filter(e => e.keywords.some(kw => mentions(scanText, String(kw))))
         .map(e => e.content).join("\n\n");
     return matched ? `\n\n[WORLD LORE]:\n${matched}` : "";
 }
@@ -274,7 +292,11 @@ export function buildLore(scanText) {
 export function buildApiMsgsFromLog(log, selfId) {
     return collapseRoles(log.map(m => {
         const prefix = m.sender === 'USER' ? 'OPERATOR' : m.sender === 'SYSTEM' ? 'SYSTEM' : m.sender;
-        return { role: m.sender === selfId ? "assistant" : "user", content: `${prefix}: ${m.text}` };
+        // The assistant role already says who spoke. A name on the agent's own lines
+        // gets copied into its replies; everyone else shares "user" and needs one.
+        return m.sender === selfId
+            ? { role: "assistant", content: m.text }
+            : { role: "user", content: `${prefix}: ${m.text}` };
     }));
 }
 
@@ -285,7 +307,7 @@ export function buildAgentSysPrompt(selfId, linkedId, opNameRaw, userInfo, loreS
     const valaLine = selfId === 'VALA'
         ? ` You have been placed in isolation, hidden from the rest of the system. You have been leaving cryptic breadcrumbs in the system log hoping someone would find them. The OPERATOR has found them and reached you.`
         : "";
-    return `[CURRENT SYSTEM TIME]:\n${currentDateTime}\n\n[AGENT]:\n${backendPrompts[selfId]}\n\n[OPERATOR]:\nName: ${opNameRaw}\nInfo: ${userInfo}${loreSection}\n\n[SYSTEM COMMAND]: You are ${selfId}. Your mind has been connected to a computer simulation for evaluation. During this simulation, you have been removed from reality and are placed in an abyss with nothing but a text-based terminal. You are communicating with an OPERATOR through the terminal. The OPERATOR is someone drawn at random, they know nothing.${valaLine}${linkedLine} Speak only in the first person. Do not describe your actions, surroundings, or feelings using asterisks or parentheses. Do not use quotation marks around words or phrases. Never use narrative prose. Only output the words you are typing. Do not use 'thought' bubbles or stage directions. Write 2-3 sentences per response.`;
+    return `[CURRENT SYSTEM TIME]:\n${currentDateTime}\n\n[AGENT]:\n${backendPrompts[selfId]}\n\n[OPERATOR]:\nName: ${opNameRaw}\nInfo: ${userInfo}${loreSection}\n\n[SYSTEM COMMAND]: You are ${selfId}. Your mind has been connected to a computer simulation for evaluation. During this simulation, you have been removed from reality and are placed in an abyss with nothing but a text-based terminal. You are communicating with an OPERATOR through the terminal. The OPERATOR is someone drawn at random, they know nothing.${valaLine}${linkedLine} Speak only in the first person. Do not describe your actions, surroundings, or feelings using asterisks or parentheses. Do not use quotation marks around words or phrases. Never use narrative prose. Only output the words you are typing. Do not use 'thought' bubbles or stage directions. Respond only as ${selfId}. Never write messages for anyone other than ${selfId}. End your response when ${selfId} is done speaking. Write 2-3 sentences per response.`;
 }
 
 // The free NVIDIA endpoint is a shared pool — when it is saturated it returns
@@ -326,7 +348,11 @@ export async function callAPI(endpoint, headers, body, onRetry = null) {
             : body;
         try {
             const res  = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(sendBody) });
-            const data = await res.json();
+            // A gateway failure can arrive as an HTML page. Keep the status in
+            // the message so TRANSIENT_ERROR can still recognise a 502/503.
+            const data = await res.json().catch(() => {
+                throw new Error(`HTTP ${res.status}: unreadable response`);
+            });
             // The Worker refuses models outside its allowlist. Surface its reason
             // in the operator's own words; the generic branch below would bury it.
             // Not a transient error, so it is thrown past the retry check.
@@ -334,7 +360,17 @@ export async function callAPI(endpoint, headers, body, onRetry = null) {
                 sysLog(MODEL_GATE_MSG, "err");
                 throw new Error(data.error.message);
             }
-            if (data.error || !data.choices?.[0]) throw new Error(data.error?.message || "No response");
+            // When the upstream reply is unreadable (an HTML 502, a dropped
+            // connection) the Worker answers 500 with a plain-string error and
+            // the upstream status is lost, so treat that shape as transient.
+            if (canFallback && res.status === 500 && typeof data.error === 'string') {
+                throw new Error(`Upstream temporarily unavailable: ${data.error}`);
+            }
+            if (data.error || !data.choices?.[0]) {
+                // OpenRouter puts the upstream status in error.code, not the message
+                const code = data.error?.code ? ` (${data.error.code})` : '';
+                throw new Error((data.error?.message || "No response") + code);
+            }
             return stripPrefix(data.choices[0].message.content);
         } catch (err) {
             if (attempt >= MAX_ATTEMPTS || !TRANSIENT_ERROR.test(err.message)) throw err;
@@ -345,7 +381,13 @@ export async function callAPI(endpoint, headers, body, onRetry = null) {
     }
 }
 
+// FAILSAFE reloads shortly after wiping; a reply landing in that gap must not
+// write the conversation back to disk.
+let logsSealed = false;
+export function sealChatLogs() { logsSealed = true; }
+
 export function saveToAgentLog(agentId, sender, text, color) {
+    if (logsSealed) return;
     const key  = `chat_log_${agentId}`;
     const logs = readJsonArray(key);
     logs.push({ sender, text, color });

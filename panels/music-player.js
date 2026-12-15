@@ -34,8 +34,19 @@ export async function initMusicPlayer() {
 
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('ended', onEnded);
-    audio.addEventListener('play',  () => { initAudioContext(); startScope(); });
-    audio.addEventListener('pause', () => { stopScope(); });
+    // The element is the authority: media keys, headsets and the OS can all play
+    // or pause it without going near these buttons.
+    audio.addEventListener('play', () => {
+        playing = !audio.paused;
+        initAudioContext();
+        startScope();
+        updateAllViews();
+    });
+    audio.addEventListener('pause', () => {
+        playing = !audio.paused;
+        if (!playing) stopScope();
+        updateAllViews();
+    });
 
     if (tracks.length) loadTrack(0);
 }
@@ -151,19 +162,18 @@ function stopScope() {
 function onEnded() {
     if (loopMode === 'one') {
         audio.currentTime = 0;
-        audio.play();
+        startPlayback();
         return;
     }
-    const wasLast = !shuffle && current === tracks.length - 1;
+    const wasLast = shuffle ? shuffleQueue.length === 0 : current === tracks.length - 1;
     if (wasLast && loopMode === 'none') {
+        if (shuffle) buildShuffleQueue();   // ready for the next press of play
         playing = false;
         updateAllViews();
         return;
     }
     advanceTrack(1);
-    playing = true;
-    audio.play();
-    updateAllViews();
+    startPlayback();
 }
 
 // ============================================================================
@@ -251,8 +261,8 @@ function renderTracklist(container) {
 
 function wireControls(container) {
     container.querySelector('.tp-play')?.addEventListener('click', togglePlay);
-    container.querySelector('.tp-prev')?.addEventListener('click', () => { const wasPlaying = playing; advanceTrack(-1); if (wasPlaying) { audio.play(); playing = true; updateAllViews(); } });
-    container.querySelector('.tp-next')?.addEventListener('click', () => { const wasPlaying = playing; advanceTrack(1);  if (wasPlaying) { audio.play(); playing = true; updateAllViews(); } });
+    container.querySelector('.tp-prev')?.addEventListener('click', () => { const wasPlaying = playing; advanceTrack(-1); if (wasPlaying) startPlayback(); });
+    container.querySelector('.tp-next')?.addEventListener('click', () => { const wasPlaying = playing; advanceTrack(1);  if (wasPlaying) startPlayback(); });
     container.querySelector('.tp-shuffle')?.addEventListener('click', toggleShuffle);
     container.querySelector('.tp-loop')?.addEventListener('click', cycleLoop);
 
@@ -265,10 +275,9 @@ function wireControls(container) {
     container.querySelectorAll('.tp-track').forEach(row => {
         row.addEventListener('click', () => {
             const i = parseInt(row.dataset.index);
+            shuffleQueue = shuffleQueue.filter(queued => queued !== i);
             loadTrack(i);
-            audio.play();
-            playing = true;
-            updateAllViews();
+            startPlayback();
         });
     });
 }
@@ -287,8 +296,20 @@ function loadTrack(index) {
 function togglePlay() {
     if (!tracks.length) return;
     if (playing) { audio.pause(); playing = false; stopScope(); }
-    else         { audio.play();  playing = true;  }
+    else         { startPlayback(); }
     updateAllViews();
+}
+
+function startPlayback() {
+    playing = true;
+    updateAllViews();
+    audio.play().catch(err => {
+        if (err.name === 'AbortError') return;   // superseded by a skip or pause
+        console.error('[TAPE] Playback failed:', err);
+        playing = false;
+        stopScope();
+        updateAllViews();
+    });
 }
 
 // Advance by +1 or -1, respecting shuffle

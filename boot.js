@@ -4,9 +4,9 @@
 import {
     sysLog, loadAllPrompts, setGridScrollPosition, gridScrollPosition, activeAgentId, isMobile,
     getApiKey, setApiKey, forgetApiKey, isRememberApiKey, migrateLegacyApiKey,
-    isCustomModelAllowed, MODEL_GATE_MSG
+    isCustomModelAllowed, MODEL_GATE_MSG, sealChatLogs
 } from './core.js';
-import { openChatInterface, updateSendButton } from './chat.js';
+import { openChatInterface } from './chat.js';
 import { initMusicPlayer } from './panels/music-player.js';
 import { initModelViewer, loadAgentModel, unloadAgentModel, handleResize as modelViewerResize, MODEL_REGISTRY } from './panels/model-viewer.js';
 import './audio.js'; // registers PTT listeners
@@ -92,8 +92,20 @@ panelTabs.forEach(tab => {
         panelLog.style.display   = target === 'log'   ? 'flex' : 'none';
         panelTape.style.display  = target === 'tape'  ? 'flex' : 'none';
         panelModel.style.display = target === 'model' ? 'flex' : 'none';
-        if (target === 'model') { initModelViewer(panelModel); modelViewerResize(); }
+        if (target === 'model') showModelIn(panelModel);
     });
+});
+
+function showModelIn(container) {
+    initModelViewer(container);
+    modelViewerResize();
+    if (activeAgentId && MODEL_REGISTRY[activeAgentId]) loadAgentModel(activeAgentId);
+}
+
+// There is one viewer. The drawer claims it when opened; hand it back when the
+// window widens past the breakpoint with the VIEW tab showing.
+window.matchMedia('(max-width: 850px)').addEventListener('change', (e) => {
+    if (!e.matches && panelModel.style.display === 'flex') showModelIn(panelModel);
 });
 
 // ============================================================================
@@ -141,11 +153,7 @@ function openModelDrawer() {
     closeAllDrawers();
     modelDrawer.classList.add('open');
     modelOverlay.classList.add('open');
-    setTimeout(() => {
-        initModelViewer(modelDrawerOutput);
-        modelViewerResize();
-        if (activeAgentId && MODEL_REGISTRY[activeAgentId]) loadAgentModel(activeAgentId);
-    }, 300);
+    setTimeout(() => showModelIn(modelDrawerOutput), 300);
 }
 function closeModelDrawer() {
     modelDrawer.classList.remove('open');
@@ -164,6 +172,13 @@ function closeAllDrawers() {
 
 // The 3D model belongs to the agent's evaluation — tear it down on exit so the
 // viewer sits at its default empty state back on the directory grid.
+document.addEventListener('chat-opened', (e) => {
+    const { agentId } = e.detail;
+    if (!MODEL_REGISTRY[agentId]) unloadAgentModel();
+    // Preload on desktop only — mobile waits for the drawer
+    if (!isMobile) showModelIn(panelModel);
+});
+
 document.addEventListener('chat-closed', () => {
     closeModelDrawer();
     unloadAgentModel();
@@ -258,6 +273,7 @@ function wipeLocalData() {
     }
     doomed.forEach(k => localStorage.removeItem(k));
     forgetApiKey();   // also clears the session copy
+    sealChatLogs();
     return doomed.length;
 }
 
@@ -355,11 +371,6 @@ evalButtons.forEach(button => {
             localStorage.setItem(`eval_date_${agentId}`, dateStr);
         }
         openChatInterface(agentId);
-        // Preload 3D model in background on desktop only
-        if (!isMobile) {
-            initModelViewer(panelModel);
-            if (MODEL_REGISTRY[agentId]) loadAgentModel(agentId);
-        }
     });
 });
 
@@ -395,6 +406,7 @@ window.addEventListener('popstate', (e) => {
     } else if (view === 'config') {
         // Back from save, or forward from grid
         mainScreen.style.display      = 'flex';
+        if (activeAgentId) document.dispatchEvent(new CustomEvent('nav-close-chat'));
         sysLog("Operator accessed System Configuration.");
         setGridScrollPosition(screenEl.scrollTop);
         agentGrid.style.display       = 'none';

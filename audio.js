@@ -29,16 +29,23 @@ let ttsReady   = null;
 let ttsQueue   = [];
 let ttsPlaying = false;
 let ttsCurrentSource = null;
+let ttsEpoch     = 0;      // bumped by stopTTS; lines from an older epoch are dropped
+let ttsAbort     = null;   // releases the queue when its worker is terminated
+let commsRequest = 0;      // invalidates an enable that is still syncing
 
 // ============================================================================
 // GETUSMEDIA INTERCEPT — track mic stream for clean release
 // ============================================================================
-const _originalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-navigator.mediaDevices.getUserMedia = async function(constraints) {
-    const stream = await _originalGetUserMedia(constraints);
-    if (constraints && constraints.audio) activeMicStream = stream;
-    return stream;
-};
+// mediaDevices is absent outside secure contexts (a phone on http://<LAN-IP>)
+// and in some webviews. boot.js imports this module, so a throw here is a blank site.
+if (navigator.mediaDevices?.getUserMedia) {
+    const _originalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async function(constraints) {
+        const stream = await _originalGetUserMedia(constraints);
+        if (constraints && constraints.audio) activeMicStream = stream;
+        return stream;
+    };
+}
 
 // ============================================================================
 // TTS
@@ -58,6 +65,8 @@ export async function loadTTS() {
                 const err = new Error(data.message);
                 err.code = data.code;
                 reject(err);
+                // After init that reject is a no-op — the queue needs telling
+                ttsWorker.dispatchEvent(new MessageEvent('audio', { data }));
             } else if (data.type === 'audio') {
                 ttsWorker.dispatchEvent(new MessageEvent('audio', { data }));
             }
@@ -77,6 +86,7 @@ export async function loadTTS() {
                 );
             }
             reject(e);
+            ttsAbort?.();
         };
         ttsWorker.postMessage({ type: 'init', isMobile });
     });
@@ -84,8 +94,10 @@ export async function loadTTS() {
 }
 
 export function stopTTS() {
-    ttsQueue   = [];
-    ttsPlaying = false;
+    ttsQueue = [];
+    // ttsPlaying stays set until the loop really exits. The worker can only
+    // generate one line at a time, so a second loop must never start beside it.
+    ttsEpoch++;
     if (ttsCurrentSource) {
         try { ttsCurrentSource.stop(); } catch(e) {}
         ttsCurrentSource = null;
@@ -94,7 +106,13 @@ export function stopTTS() {
 
 export async function playTTS(text, voice = 'M1', detune = 0) {
     if (!isRadioInitialized || !ttsWorker || isMuted) return;
-    const cleanText = text.replace(/\[.*?\]/g, '').replace(/\*.*?\*/g, '').trim();
+    // Asterisks mean emphasis, so the words are spoken. X8-G's *glitch* is the one
+    // cue that is skipped, along with anything in [brackets].
+    const cleanText = text
+        .replace(/\[.*?\]/g, '')
+        .replace(/\*+glitch(?:es|ing|ed)?\*+/gi, '')
+        .replace(/\*/g, '')
+        .trim();
     if (!cleanText) return;
     ttsQueue.push({ cleanText, voice, detune });
     if (!ttsPlaying) processTTSQueue();
@@ -116,6 +134,7 @@ async function processTTSQueue() {
     ttsPlaying = true;
     while (ttsQueue.length > 0) {
         const { cleanText, voice, detune } = ttsQueue.shift();
+        const epoch = ttsEpoch;
         try {
             if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
             if (audioContext.state === 'suspended') await audioContext.resume();
@@ -125,11 +144,12 @@ async function processTTSQueue() {
                     if (data.type === 'audio') { ttsWorker.removeEventListener('audio', handler); resolve(data); }
                     else if (data.type === 'error') { ttsWorker.removeEventListener('audio', handler); reject(new Error(data.message)); }
                 };
+                ttsAbort = () => resolve(null);
                 ttsWorker.addEventListener('audio', handler);
                 ttsWorker.postMessage({ type: 'generate', text: cleanText, voice });
             });
 
-            if (!ttsPlaying) break;
+            if (!result || epoch !== ttsEpoch) continue;
 
             const buffer = audioContext.createBuffer(1, result.audio.length, result.samplingRate);
             buffer.getChannelData(0).set(result.audio);
@@ -197,9 +217,12 @@ export async function handleRadioCommand(enable) {
             muteStatusText.textContent = "COMMS: SYNCING...";
             muteStatusText.classList.add('enabled');
             muteStatusText.classList.remove('muted');
+            const request = ++commsRequest;
             try {
                 await loadMoonshine();
+                if (request !== commsRequest) return;
                 await loadTTS();
+                if (request !== commsRequest) return;
                 isRadioInitialized = true;
                 isMuted            = false;
                 commModule.classList.add('active');
@@ -209,6 +232,12 @@ export async function handleRadioCommand(enable) {
                 sysLog("Comms link fully operational.", "sys");
                 document.dispatchEvent(new CustomEvent('add-system-msg', { detail: { text: "Radio communication enabled.", color: "#a3ffaa" } }));
             } catch (err) {
+                if (request !== commsRequest) return;
+                // Both loaders cache their promise — clear them so a retry retries
+                ttsWorker?.terminate();
+                ttsWorker      = null;
+                ttsReady       = null;
+                moonshineReady = null;
                 muteStatusText.textContent = "COMMS: FAIL";
                 muteStatusText.classList.add('muted');
                 // Operators get the in-world line; the real reason goes to the
@@ -228,7 +257,9 @@ export async function handleRadioCommand(enable) {
         }
     } else {
         isMuted = true;
+        commsRequest++;
         stopTTS();
+        ttsAbort?.();
         muteStatusText.textContent = "COMMS: DISABLED";
         muteStatusText.classList.add('muted');
         muteStatusText.classList.remove('enabled');
@@ -255,7 +286,7 @@ export async function handleRadioCommand(enable) {
 // PTT
 // ============================================================================
 export async function handlePttStart() {
-    if (!isRadioInitialized || isMuted || document.body.dataset.waiting === 'true') return;
+    if (!isRadioInitialized || isMuted || isPttStarting || document.body.dataset.waiting === 'true') return;
     isPttStarting = true;
     isPttActive   = true;
     lastMoonshineText = "";
@@ -303,6 +334,7 @@ export async function handlePttStart() {
 
     isPttStarting = false;
     if (!isPttActive) {
+        chatInput.placeholder = "ENTER COMMAND OR MESSAGE...";
         if (moonshineTranscriber) { moonshineTranscriber.stop(); moonshineTranscriber = null; }
         if (activeMicStream) { activeMicStream.getTracks().forEach(t => t.stop()); activeMicStream = null; }
     }
@@ -332,3 +364,5 @@ pttBtn.addEventListener('mousedown', handlePttStart);
 pttBtn.addEventListener('touchstart', async (e) => { e.preventDefault(); await handlePttStart(); });
 window.addEventListener('mouseup', handlePttRelease);
 pttBtn.addEventListener('touchend', (e) => { e.preventDefault(); handlePttRelease(); });
+// A call, notification or system gesture ends the touch without a touchend
+pttBtn.addEventListener('touchcancel', handlePttRelease);
