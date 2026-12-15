@@ -1,5 +1,5 @@
 // ============================================================================
-// FISH — batch STT engine (Transcribe 2 Pro on OpenRouter)
+// FISH — STT engine (Transcribe 2 Pro on OpenRouter)
 // ============================================================================
 // Records while push-to-talk is held and uploads once on release. Where the
 // request goes and whose key pays are the site's business: `send` is
@@ -78,7 +78,7 @@ export function createSTTEngine({ send }) {
         const stream = await openMic();
         const releaseMic = () => stream.getTracks().forEach(track => track.stop());
         try {
-            if (signal.aborted) throw failure('CANCELLED', 'Recording cancelled.');
+            if (signal.aborted) throw new Error('Recording cancelled.');
 
             const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: BITRATE });
             const chunks   = [];
@@ -115,6 +115,6 @@ export function createSTTEngine({ send }) {
         }
     }
 
-    // Nothing to download or free. A local engine would use these.
+    // Nothing to download or free, but the engine contract has both
     return { load: async () => {}, record, unload() {} };
 }

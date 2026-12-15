@@ -10,8 +10,8 @@
       script-src is 'self' with no inline allowance: there is no inline script on
       the page, no importmap (three.js is vendored with relative imports) and no
       inline event handlers. 'wasm-unsafe-eval' is required by onnxruntime-web to
-      compile the voice models; jsDelivr is required because onnxruntime
-      loads its own runtime assets from there.
+      compile the voice models; jsDelivr is required because onnxruntime loads
+      its own runtime assets from there.
 
       style-src keeps 'unsafe-inline': the entire CRT design is one inline <style>
       block plus inline style attributes throughout the markup, and inline styles
@@ -33,7 +33,7 @@
     <meta http-equiv="Content-Security-Policy" content="
         default-src 'none';
         script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net;
-        worker-src 'self' blob: https://cdn.jsdelivr.net;
+        worker-src 'self' https://cdn.jsdelivr.net;
         style-src 'self' 'unsafe-inline';
         img-src 'self' data: blob:;
         media-src 'self';

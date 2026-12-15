@@ -42,8 +42,8 @@ Speech-to-text works the same way through `createSTTEngine({ send })`, which ret
 - `unload()`: frees everything.
 
 `send` is `host.requestTranscription`. It is specific to OpenRouter and the
-Worker's `/stt` route; a local engine ignores it. The Worker sets its own model, so
-changing the cloud model means changing it there too and redeploying.
+Worker's `/stt` route. The Worker sets its own model, so changing the model means
+changing it there too and redeploying.
 
 ## Replacing everything
 
@@ -84,7 +84,6 @@ The policy has to be in `index.html`. These entries exist only for comms:
 | `'wasm-unsafe-eval'` | script-src | Supertonic |
 | `https://cdn.jsdelivr.net` | script-src, connect-src | Supertonic |
 | `https://cdn.jsdelivr.net` | worker-src | Supertonic |
-| `blob:` | worker-src | speech runtimes |
 | `https://huggingface.co`, `https://*.hf.co` | connect-src | Supertonic |
 
 Speech-to-text needs no entries of its own: the Worker and OpenRouter are already

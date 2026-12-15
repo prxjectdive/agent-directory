@@ -23,6 +23,12 @@ export function createComms(host) {
     const ptt = createPushToTalk({ stt, ui, host, isEnabled: () => enabled });
     ui.onPushToTalk(ptt.press, ptt.release);
 
+    // A reply or transcript can still be in flight when comms come on
+    function showEnabled() {
+        ui.showEnabled();
+        ui.setBusy(host.isBusy() || ptt.isTranscribing());
+    }
+
     function unloadEngines() {
         tts.unload();
         stt.unload();
@@ -30,7 +36,7 @@ export function createComms(host) {
 
     async function enable() {
         if (enabled) {
-            ui.showEnabled();
+            showEnabled();
             host.log('Operator enabled comms.');
             host.announce(true);
             return;
@@ -45,7 +51,7 @@ export function createComms(host) {
             await tts.load({ isMobile: host.isMobile(), onStatus: ui.setStatus });
             if (thisRequest !== request) return;
             enabled = true;
-            ui.showEnabled();
+            showEnabled();
             host.log('Comms link fully operational.', 'sys');
             host.announce(true);
         } catch (err) {

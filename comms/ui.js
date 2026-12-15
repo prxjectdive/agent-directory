@@ -51,12 +51,16 @@ export function createUI(mount) {
         setPressed: (down) => { button.classList.toggle('active', down); },
 
         onPushToTalk(press, release) {
-            button.addEventListener('mousedown', press);
-            button.addEventListener('touchstart', (e) => { e.preventDefault(); return press(); });
+            button.addEventListener('mousedown', (e) => { if (e.button === 0) press(); });
+            button.addEventListener('touchstart', (e) => { e.preventDefault(); press(); });
             window.addEventListener('mouseup', release);
             button.addEventListener('touchend', (e) => { e.preventDefault(); release(); });
             // A call, notification or system gesture ends the touch without a touchend
             button.addEventListener('touchcancel', release);
+            // Switching tabs while held means the mouseup never arrives
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'hidden') release();
+            });
         },
     };
 }
