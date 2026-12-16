@@ -9,6 +9,8 @@ let playing = false;
 let loopMode = 'none'; // 'none' | 'all' | 'one'
 let shuffle  = false;
 let shuffleQueue = [];
+// Off while comms are on, for now: echo cancellation garbles push-to-talk over music
+let offline  = false;
 
 // Web Audio API — X/Y oscilloscope
 let audioCtx    = null;
@@ -37,6 +39,7 @@ export async function initMusicPlayer() {
     // The element is the authority: media keys, headsets and the OS can all play
     // or pause it without going near these buttons.
     audio.addEventListener('play', () => {
+        if (offline) { audio.pause(); return; }
         playing = !audio.paused;
         initAudioContext();
         startScope();
@@ -48,7 +51,22 @@ export async function initMusicPlayer() {
         updateAllViews();
     });
 
+    // An event rather than an export, so boot.js has nothing new to import
+    document.addEventListener('comms-changed', (e) => setOffline(e.detail.enabled));
+
     if (tracks.length) loadTrack(0);
+}
+
+// Comms never resume the tape. It waits, paused, where it was.
+function setOffline(value) {
+    offline = value;
+    audio.muted = value;    // media keys can start it before 'play' pauses it again
+    if (value) {
+        audio.pause();
+        playing = false;
+        stopScope();
+    }
+    updateAllViews();
 }
 
 // ============================================================================
@@ -301,6 +319,7 @@ function togglePlay() {
 }
 
 function startPlayback() {
+    if (offline) return;
     playing = true;
     updateAllViews();
     audio.play().catch(err => {
@@ -376,8 +395,10 @@ function updateAllViews() {
         const rndBtn  = container.querySelector('.tp-shuffle');
 
         if (cover)  { cover.src = track.cover || ''; cover.alt = track.title; }
-        if (title)  title.textContent  = track.title;
-        if (artist) artist.textContent = track.artist;
+        if (title)  title.textContent  = offline ? 'Tape offline' : track.title;
+        if (artist) artist.textContent = offline ? 'Comms enabled' : track.artist;
+        container.querySelector('.tape-player')?.classList.toggle('offline', offline);
+        container.querySelectorAll('.tp-btn').forEach(b => { b.disabled = offline; });
         if (album)  album.textContent  = track.album;
         if (dur)    dur.textContent    = track.duration;
 

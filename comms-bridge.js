@@ -53,6 +53,6 @@ export const comms = {
     },
     isEnabled:    () => call('isEnabled') === true,
     setBusy:      (busy) => { call('setBusy', busy); },
-    speak:        (agentId, text) => { call('speak', agentId, text); },
+    speak:        (agentId, speech) => { call('speak', agentId, speech); },
     stopSpeaking: () => { call('stopSpeaking'); },
 };

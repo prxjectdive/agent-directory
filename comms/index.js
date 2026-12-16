@@ -8,20 +8,33 @@ import { createPushToTalk } from './push-to-talk.js';
 import { createSpeaker } from './tts/speaker.js';
 import { getVoice } from './voices.js';
 // The engine choices. Swapping an engine starts and ends with these two lines.
-import { createTTSEngine } from './tts/supertonic/engine.js';
+import { createTTSEngine } from './tts/fish/engine.js';
 import { createSTTEngine } from './stt/fish/engine.js';
 
+// Supertonic, the engine before Fish, left ~380 MB in each visitor's browser
+function deleteRetiredCache() {
+    try {
+        globalThis.caches?.delete('supertonic-3-v1').catch(() => {});
+    } catch { /* storage is blocked, so there is nothing to delete */ }
+}
+
 export function createComms(host) {
+    deleteRetiredCache();
     const ui      = createUI(host.mount);
-    const tts     = createTTSEngine();
+    const tts     = createTTSEngine({ send: host.requestSpeech });
     const stt     = createSTTEngine({ send: host.requestTranscription });
     const speaker = createSpeaker({ tts, log: host.log });
 
     let enabled = false;
     let request = 0;    // invalidates an enable that is still syncing
 
-    const ptt = createPushToTalk({ stt, ui, host, isEnabled: () => enabled });
+    const ptt = createPushToTalk({ stt, ui, host, isEnabled: () => enabled, onPress: speaker.interrupt });
     ui.onPushToTalk(ptt.press, ptt.release);
+    // Replies play long after the tap that caused them. Not touchstart: iOS doesn't
+    // count it as a gesture.
+    for (const type of ['touchend', 'click', 'keydown']) {
+        document.addEventListener(type, () => { if (enabled) speaker.unlock(); }, true);
+    }
 
     // A reply or transcript can still be in flight when comms come on
     function showEnabled() {
@@ -35,6 +48,7 @@ export function createComms(host) {
     }
 
     async function enable() {
+        speaker.unlock();   // before any await, while still inside the operator's gesture
         if (enabled) {
             showEnabled();
             host.log('Operator enabled comms.');
@@ -85,8 +99,9 @@ export function createComms(host) {
         setBusy(busy) {
             if (enabled) ui.setBusy(busy || ptt.isTranscribing());
         },
-        speak(agentId, text) {
-            if (enabled) speaker.say(text, getVoice(agentId));
+        speak(agentId, speech) {
+            const voice = getVoice(agentId);
+            if (enabled && voice) speaker.say(speech, voice);
         },
         stopSpeaking: speaker.stop,
     };

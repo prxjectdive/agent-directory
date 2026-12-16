@@ -12,7 +12,7 @@ const FAILURES = {
 };
 const LOST = 'Voice transmission lost.';
 
-export function createPushToTalk({ stt, ui, host, isEnabled }) {
+export function createPushToTalk({ stt, ui, host, isEnabled, onPress }) {
     let current = null;
 
     function finish(take) {
@@ -47,6 +47,8 @@ export function createPushToTalk({ stt, ui, host, isEnabled }) {
         const take = { message, abort: new AbortController(), recording: null, transcribing: false, limit: null };
         current = take;
         ui.setPressed(true);
+        // Before the mic opens: echo cancellation mangles speech recorded over playback
+        onPress();
         host.log('Operator initiated voice transmission.');
 
         try {

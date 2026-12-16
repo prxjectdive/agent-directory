@@ -12,6 +12,38 @@ function makeDistortionCurve(amount) {
     return curve;
 }
 
+const STATIC_SECONDS = 0.3;
+const STATIC_PITCH   = 500;     // Hz, where the noise is centered
+const STATIC_TOP     = 900;     // Hz, the hiss is rolled off above this
+const STATIC_LEVEL   = 0.17;    // under the voices on purpose
+
+// The burst when the operator keys over an agent
+export function playStatic(context) {
+    const buffer  = context.createBuffer(1, Math.round(context.sampleRate * STATIC_SECONDS), context.sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) {
+        const fade = Math.min(1, i / 96, 4 * (1 - i / samples.length));     // no click at either end
+        samples[i] = (Math.random() * 2 - 1) * STATIC_LEVEL * fade;
+    }
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+
+    const band = context.createBiquadFilter();
+    band.type  = 'bandpass';
+    band.frequency.value = STATIC_PITCH;
+    band.Q.value         = 0.8;
+
+    const top = context.createBiquadFilter();
+    top.type  = 'lowpass';
+    top.frequency.value = STATIC_TOP;
+    top.Q.value         = 0.7;
+
+    source.connect(band);
+    band.connect(top);
+    top.connect(context.destination);
+    source.start();
+}
+
 export function connectRadioEffect(context, source) {
     const bandpass = context.createBiquadFilter();
     bandpass.type  = 'bandpass';

@@ -162,6 +162,7 @@ export function migrateLegacyApiKey() {
 // ============================================================================
 export const openRouterEndpoint = "https://openrouter.ai/api/v1/chat/completions";
 const openRouterTranscriptionEndpoint = "https://openrouter.ai/api/v1/audio/transcriptions";
+const openRouterSpeechEndpoint        = "https://openrouter.ai/api/v1/audio/speech";
 
 // An API key is a bearer credential — it goes over TLS or it does not go at all.
 function isSecureEndpoint(url) {
@@ -212,9 +213,9 @@ export function buildRequestTarget() {
     return { endpoint, headers };
 }
 
-// Transcription only exists at OpenRouter and on the owner's Worker. A key saved
-// next to some other proxy belongs to that service, so it never travels here.
-function buildTranscriptionTarget() {
+// Transcription and speech only exist at OpenRouter and on the owner's Worker. A key
+// saved next to some other proxy belongs to that service, so it never travels here.
+function buildAudioTarget(openRouterUrl, workerPath) {
     const apiKey = getApiKey();
     const custom = (localStorage.getItem('or_proxy_url') || "").trim();
     const headers = { "Content-Type": "application/json" };
@@ -222,14 +223,22 @@ function buildTranscriptionTarget() {
     let keyIsForOpenRouter = !custom;
     try { keyIsForOpenRouter ||= new URL(custom).origin === new URL(openRouterEndpoint).origin; } catch {}
 
-    if (!apiKey || !keyIsForOpenRouter) return { endpoint: `${defaultProxyUrl}stt`, headers };
+    if (!apiKey || !keyIsForOpenRouter) return { endpoint: `${defaultProxyUrl}${workerPath}`, headers, direct: false };
     headers["Authorization"] = `Bearer ${apiKey}`;
-    return { endpoint: openRouterTranscriptionEndpoint, headers };
+    return { endpoint: openRouterUrl, headers, direct: true };
 }
 
-// Handed to comms as a function so that comms never holds the key.
+// Both are handed to comms as functions so that comms never holds the key.
 export function requestTranscription(body, signal) {
-    const { endpoint, headers } = buildTranscriptionTarget();
+    const { endpoint, headers } = buildAudioTarget(openRouterTranscriptionEndpoint, 'stt');
+    return fetch(endpoint, { method: "POST", headers, body: JSON.stringify(body), signal });
+}
+
+// The two routes take different bodies: the Worker picks the model and adds the
+// voice clip itself. openRouter() is only called when it's the route in use.
+export async function requestSpeech({ worker, openRouter }, signal) {
+    const { endpoint, headers, direct } = buildAudioTarget(openRouterSpeechEndpoint, 'tts');
+    const body = direct ? await openRouter() : worker;
     return fetch(endpoint, { method: "POST", headers, body: JSON.stringify(body), signal });
 }
 
@@ -286,6 +295,46 @@ export function stripPrefix(text) {
     return result;
 }
 
+// With comms on, a reply can carry delivery tags for the voice: "[x,y] text [z] text".
+// `text` is the reply without them, to show and save. `speech` is for the voice: the
+// same words in parts, each with the tags that stood in front of it, two at most.
+// Anything in [brackets] is a tag, wherever it is. A reply that was nothing but tags
+// fails like any lost reply, so no blank is saved.
+const LEADING_TAGS = /^(?:[\s,;:]*\[[^\]\n]*\])+[\s,;:]*/;
+const STRAY_TAGS   = /[ \t]{0,8}(\*{0,3})\[([^[\]\n]*)\]\1[ \t]*/g;
+
+function splitTags(raw) {
+    return raw.toLowerCase().split(/[[\],;]/)
+        .map(t => t.replace(/’/g, "'").replace(/[‐-―−]/g, '-').replace(/[.!?]+\s*$/, '').trim())
+        .filter(Boolean);
+}
+// A name in brackets is still cut, it just isn't a direction for the voice
+const isTag = (word) => !SPEAKER_LABELS.includes(word.toUpperCase());
+
+function cutTags(words, leadTags) {
+    const speech = [];
+    let tags = leadTags, from = 0;
+    const text = words.replace(STRAY_TAGS, (match, _stars, inner, at, all) => {
+        speech.push({ text: all.slice(from, at), tags });
+        tags = splitTags(inner).filter(isTag).slice(0, 2);
+        from = at + match.length;
+        const before = all[at - 1], after = all[at + match.length];
+        return before && after && !/\s/.test(before) && !/[\s.,!?;:…]/.test(after) ? ' ' : '';
+    }).trim();
+    speech.push({ text: words.slice(from), tags });
+    return { text, speech };
+}
+
+export function splitReply(reply, voiced) {
+    if (!voiced) return { text: reply, speech: [{ text: reply, tags: [] }] };
+    const lead = reply.match(LEADING_TAGS)?.[0] ?? '';
+    const tags = splitTags(lead).filter(isTag).slice(0, 2);
+    // A speaker label can follow the tags
+    const result = cutTags(lead ? stripPrefix(reply.slice(lead.length)) : reply, tags);
+    if (!result.text && reply.trim()) throw new Error("Reply had tags and no words.");
+    return result;
+}
+
 export function collapseRoles(msgs) {
     return msgs.reduce((acc, msg) => {
         const prev = acc[acc.length - 1];
@@ -321,14 +370,17 @@ export function buildApiMsgsFromLog(log, selfId) {
     }));
 }
 
-export function buildAgentSysPrompt(selfId, linkedId, opNameRaw, userInfo, loreSection, currentDateTime) {
+export function buildAgentSysPrompt(selfId, linkedId, opNameRaw, userInfo, loreSection, currentDateTime, voiced = false) {
     const linkedLine = linkedId
         ? ` You are also currently linked with ${linkedId}, another Eclipse agent who can hear and respond through the same terminal.`
         : "";
     const valaLine = selfId === 'VALA'
         ? ` You have been placed in isolation, hidden from the rest of the system. You have been leaving cryptic breadcrumbs in the system log hoping someone would find them. The OPERATOR has found them and reached you.`
         : "";
-    return `[CURRENT SYSTEM TIME]:\n${currentDateTime}\n\n[AGENT]:\n${backendPrompts[selfId]}\n\n[OPERATOR]:\nName: ${opNameRaw}\nInfo: ${userInfo}${loreSection}\n\n[SYSTEM COMMAND]: You are ${selfId}. Your mind has been connected to a computer simulation for evaluation. During this simulation, you have been removed from reality and are placed in an abyss with nothing but a text-based terminal. You are communicating with an OPERATOR through the terminal. The OPERATOR is someone drawn at random, they know nothing.${valaLine}${linkedLine} Speak only in the first person. Do not describe your actions, surroundings, or feelings using asterisks or parentheses. Do not use quotation marks around words or phrases. Never use narrative prose. Only output the words you are typing. Do not use 'thought' bubbles or stage directions. Respond only as ${selfId}. Never write messages for anyone other than ${selfId}. End your response when ${selfId} is done speaking. Write 2-3 sentences per response.`;
+    const voiceLine = voiced
+        ? ` Comms are enabled, so your response will be voiced. If needed, you may include one or two tags in square brackets for how it should be spoken, such as [amused] or [tense,whispering].`
+        : "";
+    return `[CURRENT SYSTEM TIME]:\n${currentDateTime}\n\n[AGENT]:\n${backendPrompts[selfId]}\n\n[OPERATOR]:\nName: ${opNameRaw}\nInfo: ${userInfo}${loreSection}\n\n[SYSTEM COMMAND]: You are ${selfId}. Your mind has been connected to a computer simulation for evaluation. During this simulation, you have been removed from reality and are placed in an abyss with nothing but a text-based terminal. You are communicating with an OPERATOR through the terminal. The OPERATOR is someone drawn at random, they know nothing.${valaLine}${linkedLine} Speak only in the first person. Do not describe your actions, surroundings, or feelings using parentheses. Do not use quotation marks around words or phrases. Do not use em dashes (—). Never use narrative prose. Only output the words you are typing. Do not use 'thought' bubbles or stage directions. Respond only as ${selfId}. Never write messages for anyone other than ${selfId}. End your response when ${selfId} is done speaking. Write 2-3 sentences per response.${voiceLine}`;
 }
 
 // The free NVIDIA endpoint is a shared pool — when it is saturated it returns

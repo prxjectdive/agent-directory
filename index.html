@@ -9,9 +9,7 @@
 
       script-src is 'self' with no inline allowance: there is no inline script on
       the page, no importmap (three.js is vendored with relative imports) and no
-      inline event handlers. 'wasm-unsafe-eval' is required by onnxruntime-web to
-      compile the voice models; jsDelivr is required because onnxruntime loads
-      its own runtime assets from there.
+      inline event handlers.
 
       style-src keeps 'unsafe-inline': the entire CRT design is one inline <style>
       block plus inline style attributes throughout the markup, and inline styles
@@ -22,28 +20,21 @@
       than an <img>, so they are policed by connect-src and not img-src. Neither
       scheme can reach the network; without them the 3D models load untextured.
 
-      worker-src lists jsDelivr even though the worker script itself is same-origin:
-      Chrome checks a module worker's whole static import graph against worker-src,
-      not just the top-level worker URL. comms/tts/supertonic/worker.js imports
-      onnxruntime-web from there (directly and via supertonic-helper.js), so with
-      worker-src 'self' alone the worker fails to start and voice silently never
-      initialises. comms/README.md lists which entries exist only for comms.
-      Verified by bisection — script-src and connect-src do not cover this.
+      worker-src is 'none' because nothing uses a worker. If one is added, note
+      that Chrome checks a module worker's whole static import graph against
+      worker-src, not just the top-level worker URL.
     -->
     <meta http-equiv="Content-Security-Policy" content="
         default-src 'none';
-        script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net;
-        worker-src 'self' https://cdn.jsdelivr.net;
+        script-src 'self';
+        worker-src 'none';
         style-src 'self' 'unsafe-inline';
         img-src 'self' data: blob:;
         media-src 'self';
         font-src 'self';
         connect-src 'self' blob: data:
             https://proxy.prxjectdive.workers.dev
-            https://openrouter.ai
-            https://huggingface.co
-            https://*.hf.co
-            https://cdn.jsdelivr.net;
+            https://openrouter.ai;
         base-uri 'none';
         form-action 'none';
         object-src 'none';
@@ -418,6 +409,9 @@
         .chat-bubble { max-width: 80%; padding: 10px 14px; line-height: 1.4; word-wrap: break-word; font-size: 0.95em; }
         .bubble-user  { background: rgba(255,255,255,0); border: 1px solid #666; color: #fff; text-align: left; }
         .bubble-agent { background: rgba(0,0,0,0.8); border: 1px solid; text-align: left; text-shadow: 0 0 4px currentColor; }
+        .chat-bubble.md { white-space: pre-wrap; }
+        .chat-bubble.md code { font: inherit; background: rgba(255,255,255,0.12); }
+        .chat-bubble.md .md-quote { border-left: 2px solid currentColor; padding-left: 6px; font-style: italic; }
 
         .chat-input-area { display: flex; gap: 10px; align-items: center; }
         #chat-input {
@@ -506,6 +500,8 @@
         .tp-btn.active   { color: #a3ffaa; border-color: #a3ffaa; box-shadow: 0 0 6px rgba(163,255,170,0.2); }
 
         .tp-progress-wrap { flex-shrink: 0; }
+        .tape-player.offline > :not(.tp-track-info) { opacity: 0.35; }
+        .tape-player.offline > :is(.tp-controls, .tp-progress-wrap, .tp-tracklist) { pointer-events: none; }
         .tp-progress-bar {
             width: 100%; height: 3px; background: #111;
             border: 1px solid #2a2a2a; cursor: pointer; position: relative;
@@ -694,6 +690,25 @@
             .tp-scope          { width: 85%; }
             .tp-title          { font-size: 0.9em; }
             .tp-artist, .tp-album { font-size: 0.8em; }
+        }
+
+        /* Small phones: the comm module keeps its size and the title gives way, so
+           push-to-talk never ends up off-screen or under the side tabs */
+        @media (max-width: 399px) {
+            .chat-status-area { min-width: 0; }
+            /* 6.6 and 238px: INTERFACING has to fit beside the module */
+            #chat-agent-title { font-size: min(24px, (100vw - 238px) / 6.6); }
+        }
+        @media (max-width: 349px) {
+            .chat-header-top  { gap: 10px; }
+            #chat-agent-title { font-size: min(18px, (100vw - 228px) / 6.6); }
+        }
+        /* Too narrow for one row */
+        @media (max-width: 319px) {
+            .chat-header-top   { flex-direction: column; align-items: stretch; }
+            .chat-status-area  { flex: none; padding-right: 20px; }     /* clear of the tabs */
+            #chat-agent-title  { font-size: 18px; max-width: 7.6em; }   /* wrap before WITH, not inside the agent's name */
+            #comms-root        { align-self: flex-end; }
         }
     </style>
 </head>

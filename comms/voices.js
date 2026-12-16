@@ -1,15 +1,17 @@
 // ============================================================================
-// VOICES — per-agent voice settings
+// VOICES — where each agent's reference voice lives
 // ============================================================================
-// voice:  an id the current TTS engine understands (Supertonic: M1-M5 / F1-F5).
-// detune: cents applied on playback, whatever the engine.
-const VOICES = {
-    'D1-VE': { voice: 'M2', detune: 0    },
-    'X8-G':  { voice: 'M4', detune: -100 },
-    'S-0L':  { voice: 'F1', detune: -100 },
-    'SK-1N': { voice: 'M1', detune: 0    },
-    'VALA':  { voice: 'F3', detune: 0    },
-};
-const DEFAULT_VOICE = { voice: 'M1', detune: 0 };
+// To swap a voice, replace <agent>.mp3 in voices/, and <agent>.txt if the new
+// clip says something else. The .txt is exactly what the clip says.
+// A new agent also goes in TTS_VOICES in the Worker.
+const FOLDER = new URL('./voices/', import.meta.url);
+const AGENTS = ['D1-VE', 'X8-G', 'S-0L', 'SK-1N', 'VALA'];
 
-export const getVoice = (agentId) => VOICES[agentId] ?? DEFAULT_VOICE;
+export function getVoice(agentId) {
+    if (!AGENTS.includes(agentId)) return null;
+    return {
+        id:         agentId,
+        audio:      new URL(`${agentId}.mp3`, FOLDER).href,
+        transcript: new URL(`${agentId}.txt`, FOLDER).href,
+    };
+}

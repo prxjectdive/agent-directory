@@ -33,8 +33,3 @@ That removes the need for an inline `<script type="importmap">` in
 `index.html`, which in turn is what lets the CSP run `script-src 'self'` with
 no inline allowance and no hash to keep in sync. Nothing else in these files
 is changed. To upgrade three.js, re-fetch and re-apply that one substitution.
-
-## Voice
-
-The third-party code behind agent voices lives with the comms system, so it can
-be replaced along with it. See `comms/README.md`.

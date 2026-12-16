@@ -14,12 +14,24 @@ const NAMES = [
     [/\b(?:v-?a-?l-?a|valla)(s['’]?)?(?!\w)/gi,   'VALA'],
 ];
 
+// S-0L spelled out: S.O.L. Its last period also ends the sentence when nothing
+// follows, or when a capital does ("I" is capital anywhere, so it doesn't count).
+const SPELLED_SOL = /(^|[^\w.])s\. ?[o0]\. ?l(\.?['’]?s|\.)?(?!\w|\.\w)/gi;
+
+function joinSpelledSol(match, before, tail, at, all) {
+    if (tail && tail !== '.') return `${before}S-0L's`;
+    const after = all.slice(at + match.length);
+    const ends  = tail === '.' && (!after || /^ (?!I\b)[A-Z]/.test(after));
+    return `${before}S-0L${ends ? '.' : ''}`;
+}
+
 export function toMessage(transcript) {
     const words = transcript
         .replace(/<\|[^|]*\|>|\[[^\]]*\]/g, ' ') // speaker markers and sound cues
         .replace(/\s+/g, ' ')
         .replace(/ ([.,!?;:]+)(?= |$)/g, '$1')
-        .trim();
+        .trim()
+        .replace(SPELLED_SOL, joinSpelledSol);
     // A cough leaves at most punctuation behind, which isn't a message
     if (!/[\p{L}\p{N}]/u.test(words)) return '';
     return NAMES.reduce((text, [pattern, name]) => text.replace(pattern, (_, s) => (s ? `${name}'s` : name)), words);
