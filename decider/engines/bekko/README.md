@@ -43,6 +43,10 @@ settled.**
 
 - Each question is its own call (`maxQuestions: 1`), so a deadline keeps whatever
   finished before it.
+- A crash is an uncaught worker error, or a failed question followed by a failed
+  probe question. A worker killed without an error is only noticed when the next
+  question ignores its cancel, about 7 seconds in. The caller still has its fallback
+  at the deadline.
 - Each question is its own pass, about 0.3 s for a short one on the CPU, measured on
   an i9-10850K. With the 2 second default deadline, don't ask more than a few at
   once.

@@ -23,6 +23,7 @@ export function createDecider(host) {
     let engine  = null;
     let runner  = null;
     let pending = null;     // the load in flight
+    let retried = false;    // a crash gets one reload for each load() that was asked for
 
     function unload() {
         pending?.attempt.abort();
@@ -33,10 +34,17 @@ export function createDecider(host) {
         status = 'off';
     }
 
-    function onHung() {
-        console.error('Decider engine ignored a cancel and was unloaded.');
+    // It crashed or stopped answering. One reload, so a model this device can't hold doesn't loop.
+    function lose(lost, reason) {
+        if (lost !== engine) return;    // already replaced or unloaded
+        console.error('Decider engine lost:', reason);
         unload();
-        status = 'failed';
+        if (retried) {
+            status = 'failed';
+            return;
+        }
+        retried = true;
+        begin();
     }
 
     // Each load gets its own engine, so one abandoned mid-load can't disturb the next
@@ -46,13 +54,18 @@ export function createDecider(host) {
             await null;     // so `pending` is set before anything here can fail
             if (attempt.signal.aborted) return false;
             next = createEngine();
-            await next.load({ isMobile: host.isMobile(), signal: attempt.signal, onProgress });
+            await next.load({
+                isMobile: host.isMobile(),
+                signal:   attempt.signal,
+                onProgress,
+                onLost:   (reason) => lose(next, reason),
+            });
             if (attempt.signal.aborted) {
                 release(next);
                 return false;
             }
             engine  = next;
-            runner  = createRunner(engine, { onHung });
+            runner  = createRunner(engine, { onHung: () => lose(next, 'it ignored a cancel') });
             status  = 'ready';
             pending = null;
             return true;
@@ -70,6 +83,11 @@ export function createDecider(host) {
     function load({ onProgress = () => {} } = {}) {
         if (runner) return Promise.resolve(true);
         if (pending) return pending.done;
+        retried = false;
+        return begin(onProgress);
+    }
+
+    function begin(onProgress = () => {}) {
         const attempt = new AbortController();
         status  = 'loading';
         pending = { attempt, done: start(attempt, onProgress) };

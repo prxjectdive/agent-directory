@@ -88,12 +88,20 @@ Pass `{ signal }` as the second argument to cancel.
 - **A decision is never a security check.** It runs in the visitor's browser, on text
   the visitor or the LLM wrote.
 
+## Crashes
+
+An engine that reports itself lost, or ignores a cancel, is unloaded and loaded again
+once. Meanwhile the status is `loading` and every decision takes its fallback. A
+second loss leaves it `failed` until the site unloads and loads it, which comms off
+and on does. A call that fails by itself is only no answer, and doesn't reload.
+
 ## Adding a model
 
 1. Add `engines/<name>/engine.js` exporting `createEngine()`, which returns:
-   - `load({ isMobile, signal, onProgress })`: resolves when ready. Aborting `signal`
+   - `load({ isMobile, signal, onProgress, onLost })`: resolves when ready. Aborting `signal`
      must drop any download. Reject with `code: 'UNSUPPORTED'` if this browser can
-     never run it. Report downloads through `onProgress({ loaded, total })`.
+     never run it. Report downloads through `onProgress({ loaded, total })`. If it dies
+     after that, call `onLost(reason)`: the decider replaces it (see Crashes).
    - `decide({ state, questions }, { signal })`: resolves one entry per question, in
      the same order. An entry is the probability of each option, in the order given
      and adding up to 1, or `null` for no answer.
@@ -103,8 +111,8 @@ Pass `{ signal }` as the second argument to cancel.
      - If the input doesn't fit the model, return `null`. Never cut it quietly.
      - Run inference in a worker. On the main thread it freezes the page, and the
        deadlines can't fire.
-     - Aborting `signal` must settle the call within 5 seconds, or the engine is
-       unloaded.
+     - Aborting `signal` must settle the call within 5 seconds, or the engine counts
+       as lost.
      - No requests. The text never leaves the browser.
    - `maxQuestions` (optional): the most questions one `decide` gets, 16 at most and
      by default. A call's answers all arrive when it ends, so set 1 if the model

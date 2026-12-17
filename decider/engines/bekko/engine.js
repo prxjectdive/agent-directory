@@ -4,6 +4,16 @@
 // Contract in ../../README.md, setup and license in README.md.
 import { MODEL_BASE, FILES, CACHE, RUNTIME_BASE, DEVICES } from './config.js';
 
+// Asked after an error, to tell a bad input from a dead session
+const PROBE = {
+    state: 'probe',
+    question: {
+        type: 'choice',
+        instructions: 'Which is it?',
+        options: [{ label: 'a', description: 'one' }, { label: 'b', description: 'two' }],
+    },
+};
+
 function unsupported(message) {
     return Object.assign(new Error(message), { code: 'UNSUPPORTED' });
 }
@@ -65,6 +75,7 @@ export function createEngine() {
     const waiting = new Map();
     let worker = null;
     let broken = null;
+    let report = null;      // the decider's onLost, once loaded. Until then load() rejects instead.
     let nextId = 0;
 
     function stop(error) {
@@ -74,6 +85,12 @@ export function createEngine() {
         worker = null;
         for (const { reject } of waiting.values()) reject(broken);
         waiting.clear();
+    }
+
+    function crash(error) {
+        if (broken) return;
+        stop(error);
+        report?.(error);
     }
 
     function send(type, body, transfer = []) {
@@ -87,7 +104,7 @@ export function createEngine() {
 
     function startWorker() {
         worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-        worker.onerror = (event) => stop(new Error(`Bekko worker failed: ${event.message || 'could not start'}`));
+        worker.onerror = (event) => crash(new Error(`Bekko worker failed: ${event.message || 'could not start'}`));
         worker.onmessage = ({ data: { id, result, error } }) => {
             const call = waiting.get(id);
             if (!call) return;
@@ -97,11 +114,22 @@ export function createEngine() {
         };
     }
 
+    // The worker catches what inference throws, so running out of memory arrives as an
+    // ordinary error. If it can't answer the probe either, it is gone.
+    async function checkAlive(error) {
+        if (broken) return;
+        try {
+            await send('decide', PROBE);
+        } catch {
+            crash(error);
+        }
+    }
+
     return {
         // Sharing a call saves nothing here, and would hold every answer until the last
         maxQuestions: 1,
 
-        async load({ signal, onProgress }) {
+        async load({ signal, onProgress, onLost }) {
             if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined' || !globalThis.crypto?.subtle) {
                 throw unsupported('Bekko needs workers, WebAssembly and a secure context.');
             }
@@ -132,6 +160,7 @@ export function createEngine() {
                     { runtime: RUNTIME_BASE, devices: DEVICES, cache: CACHE, files },
                     Object.values(files).map(file => file.buffer),
                 );
+                report = onLost;
                 console.info(`Decider: Bekko ready on ${device}.`);
             } catch (err) {
                 stop(err);
@@ -146,7 +175,16 @@ export function createEngine() {
             const results = [];
             for (const { type, instructions, options } of questions) {
                 // A run can't be interrupted, so a cancel takes effect between questions
-                results.push(signal.aborted ? null : await send('decide', { state, question: { type, instructions, options } }));
+                if (signal.aborted) {
+                    results.push(null);
+                    continue;
+                }
+                try {
+                    results.push(await send('decide', { state, question: { type, instructions, options } }));
+                } catch (err) {
+                    await checkAlive(err);
+                    throw err;
+                }
             }
             return results;
         },
