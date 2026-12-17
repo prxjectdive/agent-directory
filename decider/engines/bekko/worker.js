@@ -2,8 +2,8 @@
 // BEKKO WORKER — runs the model off the main thread
 // ============================================================================
 // Makes no requests except for its own runtime (Cache Storage is local). The page's
-// CSP doesn't reach inside
-// a worker, so the model is downloaded by engine.js, where connect-src applies.
+// CSP doesn't reach inside a worker, so the model is downloaded by engine.js, where
+// connect-src applies.
 import { buildInput, softmax, TASKS, PAD } from './format.js';
 
 let ort       = null;
@@ -110,9 +110,15 @@ async function answer(state, question) {
     return softmax(await run(query, candidates, column));
 }
 
+const HANDLERS = {
+    ping:   () => true,
+    load,
+    decide: ({ state, question }) => answer(state, question),
+};
+
 self.onmessage = async ({ data: { id, type, body } }) => {
     try {
-        const result = type === 'load' ? await load(body) : await answer(body.state, body.question);
+        const result = await HANDLERS[type](body);
         self.postMessage({ id, result });
     } catch (err) {
         self.postMessage({ id, error: String(err?.message ?? err) });

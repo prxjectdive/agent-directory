@@ -16,21 +16,40 @@ async function findStored(url) {
     }
 }
 
+async function deleteStored(url) {
+    try {
+        await (await caches.open(CACHE)).delete(url);
+    } catch { /* storage is blocked */ }
+}
+
 async function download({ name, bytes }, { signal, onBytes }) {
     const url      = MODEL_BASE + name;
     const stored   = await findStored(url);
     const response = stored ?? await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
     if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
 
-    // Filled in place, so 200 MB isn't held twice
-    const file   = new Uint8Array(bytes);
+    // Filled in place, so 200 MB isn't held twice. Outside the try: no memory
+    // doesn't make a stored copy bad.
+    const file = new Uint8Array(bytes);
+    try {
+        await readInto(file, response, { name, signal, onBytes });
+    } catch (err) {
+        // The worker never sees these to delete them. A cancel says nothing about the file.
+        if (stored && !signal.aborted) await deleteStored(url);
+        throw err;
+    }
+    signal.throwIfAborted();
+    return { url, buffer: file.buffer, stored: !!stored };
+}
+
+async function readInto(file, response, { name, signal, onBytes }) {
     const reader = response.body.getReader();
     let at = 0;
     for (;;) {
         const { done, value } = await reader.read();
         signal.throwIfAborted();    // a stored file doesn't stop by itself
         if (done) break;
-        if (at + value.length > bytes) {
+        if (at + value.length > file.length) {
             reader.cancel().catch(() => {});
             throw new Error(`${name}: larger than expected.`);
         }
@@ -38,9 +57,7 @@ async function download({ name, bytes }, { signal, onBytes }) {
         at += value.length;
         onBytes(value.length);
     }
-    if (at !== bytes) throw new Error(`${name}: incomplete.`);
-    signal.throwIfAborted();
-    return { url, buffer: file.buffer, stored: !!stored };
+    if (at !== file.length) throw new Error(`${name}: incomplete.`);
 }
 
 export function createEngine() {
@@ -81,6 +98,9 @@ export function createEngine() {
     }
 
     return {
+        // Sharing a call saves nothing here, and would hold every answer until the last
+        maxQuestions: 1,
+
         async load({ signal, onProgress }) {
             if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined' || !globalThis.crypto?.subtle) {
                 throw unsupported('Bekko needs workers, WebAssembly and a secure context.');
@@ -89,6 +109,11 @@ export function createEngine() {
             signal.addEventListener('abort', cancel);
             try {
                 signal.throwIfAborted();
+                startWorker();
+                // Before the download, since only the worker stores it. Any reply will do,
+                // so an older worker.js from the HTTP cache still passes.
+                await send('ping').catch(() => {});
+                if (broken) throw broken;
                 const total = Object.values(FILES).reduce((sum, file) => sum + file.bytes, 0);
                 let loaded = 0;
                 const onBytes = (count) => onProgress({ loaded: loaded += count, total });
@@ -96,7 +121,6 @@ export function createEngine() {
                 const [model, vocabulary, tokenizerConfig] = await Promise.all(
                     [FILES.model, FILES.tokenizer, FILES.tokenizerConfig].map(get),
                 );
-                startWorker();
                 // Checked over there: hashing copies 200 MB, which froze the page here
                 const files = {
                     model:           { ...model, sha256: FILES.model.sha256 },

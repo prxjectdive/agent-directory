@@ -1,13 +1,15 @@
 // ============================================================================
 // RUNNER — queue and batching, knows nothing about the engine behind it
 // ============================================================================
-// One engine call at a time. Questions waiting on the same state share a call,
-// because decision models read the state once and answer them all together.
+// One engine call at a time. Questions waiting on the same state share a call, up
+// to the engine's maxQuestions. A call's answers all arrive when it ends, so an
+// engine that gains nothing from sharing sets 1 and each arrives as it finishes.
 const MAX_QUESTIONS   = 16;
 const CANCEL_GRACE_MS = 5000;   // how long a cancelled call has to let go
 const HUNG = Symbol('hung');
 
 export function createRunner(engine, { onHung }) {
+    const perCall = engine.maxQuestions >= 1 ? Math.min(engine.maxQuestions, MAX_QUESTIONS) : MAX_QUESTIONS;
     let queue   = [];
     let active  = null;
     let running = false;
@@ -39,7 +41,7 @@ export function createRunner(engine, { onHung }) {
         await null;     // lets everything asked in the same tick share a call
         while (queue.length && !stopped) {
             const { state } = queue[0];
-            const batch = queue.filter(job => job.state === state).slice(0, MAX_QUESTIONS);
+            const batch = queue.filter(job => job.state === state).slice(0, perCall);
             queue = queue.filter(job => !batch.includes(job));
             await run(batch, state);
         }

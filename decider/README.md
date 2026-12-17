@@ -6,7 +6,7 @@ and nothing in this folder imports from outside it. If this folder is broken or
 deleted, the site still runs and every decision takes its fallback.
 
 **The engine is Bekko 68M** (`engines/bekko`, see its README). It loads when comms
-turn on and unloads when they turn off, never on phones. Its one user is
+turn on and unloads when they turn off, never on phones or iPads. Its one user is
 `comms/stt/name-sense.js`.
 
 ```
@@ -81,7 +81,8 @@ Pass `{ signal }` as the second argument to cancel.
   Small models take a few hundred tokens.
 - **If a word appears twice, ask twice,** with the state marking which one is meant.
 - **Questions about the same text should be asked together** (`Promise.all`). They
-  reach the engine in one call. Whether that is faster depends on the model.
+  share engine calls, up to the engine's `maxQuestions`. Whether that is faster
+  depends on the model.
 - **Asking is async.** After the await, don't read `activeAgentId` to decide where the
   result goes.
 - **A decision is never a security check.** It runs in the visitor's browser, on text
@@ -105,6 +106,9 @@ Pass `{ signal }` as the second argument to cancel.
      - Aborting `signal` must settle the call within 5 seconds, or the engine is
        unloaded.
      - No requests. The text never leaves the browser.
+   - `maxQuestions` (optional): the most questions one `decide` gets, 16 at most and
+     by default. A call's answers all arrive when it ends, so set 1 if the model
+     gains nothing from sharing. Then a deadline only loses what hasn't finished.
    - `unload()`: frees everything. It can arrive during a load or a decide. Each load
      gets a new engine, so one never has to load twice.
 2. Change the engine import in `index.js`.
@@ -149,7 +153,7 @@ Nothing here records what it is asked.
 
 | Member | Meaning |
 |---|---|
-| `isMobile()` | layout and device check |
+| `isMobile()` | phone, iPad or mobile layout |
 
 It has no log on purpose. A system log line can set off a VALA breadcrumb, which is
 an API request, and the decider exists to save those.

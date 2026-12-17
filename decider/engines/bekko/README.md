@@ -32,13 +32,17 @@ settled.**
 
 - The model is 200 MB from Hugging Face. It's hash-checked, then kept in Cache Storage
   as `prxjectdive-decider-bekko`: Firefox's HTTP cache won't keep files over 50 MB.
-  A damaged copy is deleted, and the next load downloads it again.
+  A stored copy that is damaged, the wrong size or unreadable is deleted, and the
+  next load downloads it again. The worker has to start before anything downloads,
+  since it does the storing.
 - CSP: `worker-src 'self'`, plus the model's repo and `https://*.hf.co` (the redirect)
   in connect-src. script-src stays `'self'`: a worker has its own policy, so WASM
   needs no exception. That is also why engine.js does the downloading.
 
 ## Behavior
 
+- Each question is its own call (`maxQuestions: 1`), so a deadline keeps whatever
+  finished before it.
 - Each question is its own pass, about 0.3 s for a short one on the CPU, measured on
   an i9-10850K. With the 2 second default deadline, don't ask more than a few at
   once.

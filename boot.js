@@ -389,13 +389,16 @@ evalButtons.forEach(button => {
 // ============================================================================
 // Everything the decider may touch on this site. Anything it turns out to need
 // is added here and in decider/README.md.
-connectDecider({ isMobile: () => isMobile });
+// iPadOS says it's a Mac, and no Mac has a touchscreen. Only the decider cares: the
+// layout stays desktop there.
+const isPhoneOrTablet = () => isMobile || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+connectDecider({ isMobile: isPhoneOrTablet });
 
-// Voice input is all that uses it, so the 200 MB waits for comms, and phones skip it
-// (untested there). Until it's ready, voice messages send as cleaned.
+// Voice input is all that uses it, so the 200 MB waits for comms, and phones and
+// iPads skip it (untested there). Until it's ready, voice messages send as cleaned.
 document.addEventListener('comms-changed', (e) => {
     if (!e.detail.enabled) decider.unload();
-    else if (!isMobile) decider.load();
+    else if (!isPhoneOrTablet()) decider.load();
 });
 
 // ============================================================================

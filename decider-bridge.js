@@ -13,6 +13,7 @@ const TIMEOUT_MS = 2000;
 
 let instance = null;
 let loading  = null;
+let unloads  = 0;           // so a load can tell it was cancelled during startup
 const specs  = new Map();   // kept here, because systems define before the decider arrives
 
 function report(what, err) {
@@ -88,7 +89,9 @@ export const decider = {
 
     // For the site. Systems never manage the model.
     async load(options) {
+        const asked = unloads;
         await loading;
+        if (asked !== unloads) return false;
         try {
             return (await instance?.load(options)) === true;
         } catch (err) {
@@ -96,7 +99,10 @@ export const decider = {
             return false;
         }
     },
-    unload: () => { call('unload'); },
+    unload: () => {
+        unloads++;
+        call('unload');
+    },
     status: () => call('status') ?? 'off',
     list:   () => call('list') ?? [],
 };
