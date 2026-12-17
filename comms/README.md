@@ -17,6 +17,7 @@ tts/radio-effect.js      the radio sound, and the static when an agent is cut of
 tts/fish/                S3 Pro on OpenRouter, pronunciation and code filter
 stt/transcript-text.js   what gets sent: tags removed, agent names fixed
 stt/name-sense.js        then dive, skin, soul and midnight: the name or the word
+                         (each judged by its own sentence)
 stt/fish/                Transcribe 2 Pro on OpenRouter
 ```
 

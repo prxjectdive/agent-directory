@@ -70,6 +70,7 @@ function findWords(text) {
 function sentenceAround(text, at) {
     let start = 0;
     for (const stop of text.matchAll(/[.!?…]+ /g)) {
+        if (/^(\.\.+|…+) $/.test(stop[0])) continue;    // trailing off is a pause, not an end
         const end = stop.index + stop[0].length;
         if (end > at) return { start, end };
         start = end;
@@ -77,11 +78,10 @@ function sentenceAround(text, at) {
     return { start, end: text.length };
 }
 
-// What the question reads. The whole message tests better than the sentence alone,
-// so only a word that repeats is narrowed. Twice in one sentence can't be told apart.
+// What the question reads: only the word's own sentence, because with any more text
+// the model starts reading ordinary words as names. Twice in one can't be told apart.
 function contextFor(text, target, found) {
     const same = found.filter(other => other.word === target.word);
-    if (same.length === 1) return text;
     const { start, end } = sentenceAround(text, target.start);
     const inside = same.filter(other => other.start >= start && other.start < end);
     return inside.length === 1 ? text.slice(start, end).trim() : null;
