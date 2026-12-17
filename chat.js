@@ -5,7 +5,7 @@ import {
     sysLog, agentProfiles, backendPrompts, agentLinks,
     getLinkedAgent, setLinkedAgent, clearLinkedAgent,
     getAgentColor, getLinkUIColor,
-    buildLore, buildApiMsgsFromLog, buildAgentSysPrompt, callAPI, splitReply,
+    loadAllPrompts, buildLore, buildApiMsgsFromLog, buildAgentSysPrompt, callAPI, splitReply,
     saveToAgentLog, defaultModel,
     activeAgentId, setActiveAgentId,
     gridScrollPosition,
@@ -14,6 +14,7 @@ import {
 } from './core.js';
 import { comms, connectComms } from './comms-bridge.js';
 import { decider } from './decider-bridge.js';
+import { local } from './storage.js';
 import { renderMarkdown } from './markdown.js';
 
 // ============================================================================
@@ -107,7 +108,7 @@ export function renderMessage(sender, text, color, id = null, right = false) {
     bubble.className = `chat-bubble ${sender === 'USER' ? 'bubble-user' : 'bubble-agent'}`;
     let name = sender;
     if (sender === 'USER') {
-        name = (localStorage.getItem('cfg_op_name') || 'Operator').toUpperCase();
+        name = (local.get('cfg_op_name') || 'Operator').toUpperCase();
     } else {
         bubble.style.borderColor = color;
         bubble.style.color       = color;
@@ -210,7 +211,7 @@ export function openChatInterface(agentId, pushHistory = true) {
 
     loadChatHistory(agentId);
     updateSendButton();
-    if (pushHistory) history.pushState({ view: 'chat', agentId }, '');
+    if (pushHistory) history.pushState({ view: 'chat', agentId, depth: (history.state?.depth ?? 0) + 1 }, '');
 
     // Desync: link
     if (!getLinkedAgent()) {
@@ -258,10 +259,14 @@ function closeChatInterface() {
     document.dispatchEvent(new CustomEvent('chat-closed'));
 }
 
-btnBackGrid.addEventListener('click', () => {
+function leaveChat() {
     sysLog("Operator returned to Agent Directory.");
     closeChatInterface();
-    history.replaceState({ view: 'grid' }, '');
+}
+
+btnBackGrid.addEventListener('click', () => {
+    leaveChat();
+    document.dispatchEvent(new CustomEvent('nav-returned'));    // boot.js rewinds the history
 });
 
 // ============================================================================
@@ -310,7 +315,9 @@ function setAcIndex(i) {
 function updateGhost() {
     if (chatInput.value === '/link ') {
         // The typed part is spaced out invisibly so [agent] lands after the caret
-        cmdGhost.replaceChildren(makeSpan({ text: '/link ', color: 'transparent' }), '[agent]');
+        cmdGhost.replaceChildren(makeSpan({ text: '/link ', color: 'transparent', style: { textShadow: 'none' } }), '[agent]');
+        // Centered on the box, not the row: on phones SEND wraps under it
+        cmdGhost.style.top = `${chatInput.offsetTop + chatInput.offsetHeight / 2}px`;
         cmdGhost.style.display = 'block';
     } else {
         cmdGhost.style.display = 'none';
@@ -353,7 +360,7 @@ async function handleSend() {
 
         if (cmd === "/clear") {
             comms.stopSpeaking();
-            localStorage.removeItem(`chat_log_${activeAgentId}`);
+            local.remove(`chat_log_${activeAgentId}`);
             chatHistory.replaceChildren();
             addMessageToChat("SYSTEM", agentProfiles[activeAgentId].greeting, agentProfiles[activeAgentId].color);
             sysLog(`History purged for unit ${activeAgentId}.`, "sys");
@@ -365,14 +372,14 @@ async function handleSend() {
             if (logs.length > 1) {
                 const removed = logs.pop();
                 comms.stopSpeaking();
-                localStorage.setItem(`chat_log_${activeAgentId}`, JSON.stringify(logs));
+                local.set(`chat_log_${activeAgentId}`, JSON.stringify(logs));
                 loadChatHistory(activeAgentId);
                 sysLog(`Removed latest message from ${removed.sender}.`, "sys");
                 if (linkedAgentId) {
                     const otherLogs = readChatLog(linkedAgentId);
                     if (otherLogs.length > 0 && otherLogs[otherLogs.length - 1].text === removed.text) {
                         otherLogs.pop();
-                        localStorage.setItem(`chat_log_${linkedAgentId}`, JSON.stringify(otherLogs));
+                        local.set(`chat_log_${linkedAgentId}`, JSON.stringify(otherLogs));
                         sysLog(`Mirrored /back on ${linkedAgentId}.`, "sys");
                     } else {
                         sysLog(`Desync detected — /back applied to ${activeAgentId} only.`, "warn");
@@ -437,6 +444,12 @@ async function handleSend() {
     await sendMessage(activeAgentId, text);
 }
 
+// A file that failed to load gets another try, so no agent ever runs without a profile
+async function haveProfiles(agentIds) {
+    await loadAllPrompts();
+    return agentIds.every(id => backendPrompts[id]);
+}
+
 // Typed and spoken messages both end up here. A transcript can land after the
 // operator has left, so this names its agent and never reads activeAgentId for it.
 async function sendMessage(agentId, text) {
@@ -444,14 +457,19 @@ async function sendMessage(agentId, text) {
     deliver(agentId, 'USER', text, '#ffffff');
     sysLog(`Operator sent transmission to Agent ${agentId}.`);
     lockInput();
+    if (!await haveProfiles([agentId, linkedAgentId].filter(Boolean))) {
+        deliver(agentId, "SYSTEM", "Connection lost. Transmission failed.", "#ff5555");
+        unlockInput();
+        return;
+    }
 
     const agentProfile   = agentProfiles[agentId];
     const typingId       = "type-" + Date.now();
     if (activeAgentId === agentId) renderConnecting(typingId);
 
-    const model          = localStorage.getItem('or_model') || defaultModel;
-    const opNameRaw      = localStorage.getItem('cfg_op_name') || "Operator";
-    const userInfo       = localStorage.getItem('cfg_user_info') || "No background.";
+    const model          = local.get('or_model') || defaultModel;
+    const opNameRaw      = local.get('cfg_op_name') || "Operator";
+    const userInfo       = local.get('cfg_user_info') || "No background.";
     const logHistory     = readChatLog(agentId);
     const currentDateTime = new Date().toLocaleString('en-US', { hour12: false });
     const { endpoint, headers } = buildRequestTarget();
@@ -520,10 +538,15 @@ async function handleLink() {
 
     lockInput();
     btnSendChat.textContent = '[ ... ]';
+    if (!await haveProfiles([agentId, linkedAgentId])) {
+        if (activeAgentId === agentId) renderMessage("SYSTEM", "Connection lost. Transmission failed.", "#ff5555");
+        unlockInput();
+        return;
+    }
 
-    const opNameRaw      = localStorage.getItem('cfg_op_name') || "Operator";
-    const userInfo       = localStorage.getItem('cfg_user_info') || "No background.";
-    const model          = localStorage.getItem('or_model') || defaultModel;
+    const opNameRaw      = local.get('cfg_op_name') || "Operator";
+    const userInfo       = local.get('cfg_user_info') || "No background.";
+    const model          = local.get('or_model') || defaultModel;
     const currentDateTime = new Date().toLocaleString('en-US', { hour12: false });
     const { endpoint, headers } = buildRequestTarget();
 
@@ -536,7 +559,7 @@ async function handleLink() {
     const linkedApiMsgs   = [{ role: "system", content: linkedSysPrompt }, ...buildApiMsgsFromLog(linkedLog.slice(-200), linkedAgentId)];
 
     const linkedTypingId = "lnk-t-" + Date.now();
-    renderConnecting(linkedTypingId, true);
+    if (activeAgentId === agentId) renderConnecting(linkedTypingId, true);
 
     let linkedResponse;
     try {
@@ -591,6 +614,8 @@ btnSendChat.addEventListener('click', () => {
 });
 
 chatInput.addEventListener('keydown', (e) => {
+    // An IME's keys pick and confirm words. Safari only marks them with 229.
+    if (e.isComposing || e.keyCode === 229) return;
     if (cmdAutocomplete.style.display !== 'none') {
         if (e.key === 'ArrowDown') { e.preventDefault(); setAcIndex(Math.min(acIndex + 1, acVisible.length - 1)); return; }
         if (e.key === 'ArrowUp')   { e.preventDefault(); setAcIndex(Math.max(acIndex - 1, 0)); return; }
@@ -601,7 +626,6 @@ chatInput.addEventListener('keydown', (e) => {
         if (getLinkedAgent() && chatInput.value.trim() === '') { handleLink(); }
         else { handleSend(); }
     }
-    if (e.key === 'Tab') e.preventDefault();
 });
 
 chatInput.addEventListener('input', () => {
@@ -622,7 +646,7 @@ chatInput.addEventListener('blur', () => setTimeout(hideAutocomplete, 150));
 document.addEventListener('open-chat', (e) => openChatInterface(e.detail.agentId));
 
 // Browser back button from chat → grid
-document.addEventListener('nav-back-to-grid', () => btnBackGrid.click());
+document.addEventListener('nav-back-to-grid', leaveChat);
 
 // History moved to a non-chat view that is not the grid — close, but leave the
 // history entry we just landed on alone

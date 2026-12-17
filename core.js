@@ -1,6 +1,8 @@
 // ============================================================================
 // CORE — shared state, constants, and utilities
 // ============================================================================
+import { local, session } from './storage.js';
+import { ENDPOINT_MSG, isValidEndpoint } from './endpoint.js';
 
 const MOBILE_UA_PATTERN = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i;
 function computeIsMobile() {
@@ -40,23 +42,44 @@ export const isKnownAgent = (id) => Object.prototype.hasOwnProperty.call(agentPr
 
 export let backendPrompts = {};
 
+const DATA_TIMEOUT_MS = 10000;
+
+// null if it couldn't be had
+async function fetchData(file) {
+    const request = new AbortController();
+    const timer   = setTimeout(() => request.abort(), DATA_TIMEOUT_MS);
+    try {
+        const res = await fetch(file, { signal: request.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+    } catch (err) {
+        console.error(`Failed to load ${file}:`, err);
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// Fetches whatever is still missing, so it runs at boot and again before every send.
+// Each file stands alone: one failing doesn't cost the others.
 export async function loadAllPrompts() {
     const agentFiles = {
         "D1-VE": "data/D1-VE.json", "X8-G": "data/X8-G.json",
         "S-0L": "data/S-0L.json", "SK-1N": "data/SK-1N.json", "VALA": "data/VALA.json"
     };
-    try {
-        await Promise.all(Object.entries(agentFiles).map(async ([id, file]) => {
-            const res = await fetch(file);
-            if (!res.ok) throw new Error(`HTTP ${res.status} for ${file}`);
-            backendPrompts[id] = (await res.json()).prompt;
-        }));
-        const lorebookRes = await fetch("data/lorebook.json");
-        if (!lorebookRes.ok) throw new Error(`HTTP ${lorebookRes.status} for lorebook.json`);
-        window.lorebook = await lorebookRes.json();
-    } catch (err) {
-        console.error("Failed to load prompt data:", err);
-    }
+    await Promise.all([
+        ...Object.entries(agentFiles).filter(([id]) => !backendPrompts[id]).map(async ([id, file]) => {
+            const prompt = (await fetchData(file))?.prompt;
+            if (prompt) backendPrompts[id] = prompt;
+            else sysLog(`Agent file unavailable: ${id}.`, "err");
+        }),
+        (async () => {
+            if (Array.isArray(window.lorebook)) return;
+            const lorebook = await fetchData("data/lorebook.json");
+            if (Array.isArray(lorebook)) window.lorebook = lorebook;
+            else sysLog("Lore archive unavailable.", "err");
+        })(),
+    ]);
 }
 
 // ============================================================================
@@ -81,8 +104,7 @@ export function makeSpan({ className, color, text, style } = {}) {
 // https://prxjectdive.github.io shares this storage, and it also just rots —
 // a half-written chat log used to take the whole page down on JSON.parse.
 export function readJsonArray(key) {
-    let raw;
-    try { raw = localStorage.getItem(key); } catch { return []; }
+    const raw = local.get(key);
     if (!raw) return [];
     try {
         const parsed = JSON.parse(raw);
@@ -117,44 +139,37 @@ const API_KEY   = 'or_api_key';
 const REMEMBER  = 'or_api_key_remember';
 
 export function isRememberApiKey() {
-    try { return localStorage.getItem(REMEMBER) === 'true'; } catch { return false; }
+    return local.get(REMEMBER) === 'true';
 }
 
 export function getApiKey() {
-    try {
-        return sessionStorage.getItem(API_KEY) || (isRememberApiKey() ? localStorage.getItem(API_KEY) : null) || "";
-    } catch { return ""; }
+    return session.get(API_KEY) || (isRememberApiKey() ? local.get(API_KEY) : null) || "";
 }
 
 // Writes to exactly one store and clears the other, so a key can never be left
 // behind on disk by flipping the checkbox.
 export function setApiKey(key, remember) {
     forgetApiKey();
-    try {
-        localStorage.setItem(REMEMBER, remember ? 'true' : 'false');
-        if (!key) return;
-        (remember ? localStorage : sessionStorage).setItem(API_KEY, key);
-    } catch (err) { console.error('Could not store API key:', err); }
+    local.set(REMEMBER, remember ? 'true' : 'false');
+    if (key) (remember ? local : session).set(API_KEY, key);
 }
 
 export function forgetApiKey() {
-    try { localStorage.removeItem(API_KEY);   } catch {}
-    try { sessionStorage.removeItem(API_KEY); } catch {}
+    local.remove(API_KEY);
+    session.remove(API_KEY);
 }
 
 // Older builds wrote the key to localStorage unconditionally. Nobody opted into
 // that, so move it into the session store on first load: it keeps working in
 // this tab, it just stops living on disk until the operator asks for it.
 export function migrateLegacyApiKey() {
-    try {
-        if (localStorage.getItem(REMEMBER) !== null) return false;
-        const legacy = localStorage.getItem(API_KEY);
-        localStorage.setItem(REMEMBER, 'false');
-        if (!legacy) return false;
-        sessionStorage.setItem(API_KEY, legacy);
-        localStorage.removeItem(API_KEY);
-        return true;
-    } catch { return false; }
+    if (local.get(REMEMBER) !== null) return false;
+    const legacy = local.get(API_KEY);
+    local.set(REMEMBER, 'false');
+    if (!legacy) return false;
+    session.set(API_KEY, legacy);
+    local.remove(API_KEY);
+    return true;
 }
 
 // ============================================================================
@@ -167,7 +182,7 @@ const openRouterSpeechEndpoint        = "https://openrouter.ai/api/v1/audio/spee
 // An API key is a bearer credential — it goes over TLS or it does not go at all.
 function isSecureEndpoint(url) {
     try {
-        const { protocol, hostname } = new URL(url, location.href);
+        const { protocol, hostname } = new URL(url);
         return protocol === 'https:' || hostname === 'localhost' || hostname === '127.0.0.1';
     } catch { return false; }
 }
@@ -196,9 +211,11 @@ export function isCustomModelAllowed(apiKey, proxyUrl) {
 }
 
 // Single source of truth for where a chat request goes and what it carries.
+// `endpoint` is null when the saved one is unusable: then nothing is sent.
 export function buildRequestTarget() {
     const apiKey   = getApiKey();
-    const custom   = (localStorage.getItem('or_proxy_url') || "").trim();
+    const custom   = (local.get('or_proxy_url') || "").trim();
+    if (custom && !isValidEndpoint(custom)) return { endpoint: null, headers: {} };
     const endpoint = custom || (apiKey ? openRouterEndpoint : defaultProxyUrl);
     const headers  = { "Content-Type": "application/json" };
 
@@ -217,7 +234,7 @@ export function buildRequestTarget() {
 // saved next to some other proxy belongs to that service, so it never travels here.
 function buildAudioTarget(openRouterUrl, workerPath) {
     const apiKey = getApiKey();
-    const custom = (localStorage.getItem('or_proxy_url') || "").trim();
+    const custom = (local.get('or_proxy_url') || "").trim();
     const headers = { "Content-Type": "application/json" };
 
     let keyIsForOpenRouter = !custom;
@@ -287,7 +304,7 @@ const SPEAKER_LABELS = [
 
 export function stripPrefix(text) {
     let result = text.trim();
-    const opName  = (localStorage.getItem('cfg_op_name') || '').trim();
+    const opName  = (local.get('cfg_op_name') || '').trim();
     const labels  = [...SPEAKER_LABELS, opName].filter(Boolean).map(escapeRegExp).join('|');
     const pattern = new RegExp(`^\\s*(\\[[^\\]]+\\]|${labels})\\s*:\\s*`, 'i');
     let prev;
@@ -347,7 +364,9 @@ export function collapseRoles(msgs) {
 // Whole words, optionally plural — a plain substring test found SOL in "solve"
 // and SKIN in "asking". No lookbehind: Safari before 16.4 cannot parse it.
 function mentions(text, keyword) {
-    return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(keyword)}(?:e?s)?(?![a-z0-9])`, 'i').test(text);
+    // Only s, x, z, ch and sh take -es: "soles" isn't more than one SOL
+    const plural = /(?:[sxz]|ch|sh)$/i.test(keyword) ? '(?:e?s)?' : 's?';
+    return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(keyword)}${plural}(?![a-z0-9])`, 'i').test(text);
 }
 
 export function buildLore(scanText) {
@@ -388,7 +407,12 @@ export function buildAgentSysPrompt(selfId, linkedId, opNameRaw, userInfo, loreS
 // retrying; a bad model slug or our own rate limit never will be.
 const MAX_ATTEMPTS   = 3;
 const RETRY_DELAY_MS = 800;
-const TRANSIENT_ERROR = /ResourceExhausted|no instances available|overloaded|temporarily unavailable|50[23]/i;
+// 502 and 503 as statuses, not inside a number ("15023 tokens") or as a count ("502 tokens")
+const TRANSIENT_ERROR = /ResourceExhausted|no instances available|overloaded|temporarily unavailable|(?:^|[^a-z0-9.,$])50[23](?![a-z0-9%]|[.,]\d|\s*(?:tokens?|characters?|messages?|credits?))/i;
+// Input is locked until a request ends, so each has a deadline. The operator's own
+// model gets longer, since it may reason before it answers.
+const CHAT_TIMEOUT_MS      = 45000;
+const OWN_ROUTE_TIMEOUT_MS = 180000;
 
 // Swapping the model out from under the operator is only defensible when the
 // operator never picked one. A custom key, proxy or model means their account,
@@ -396,8 +420,8 @@ const TRANSIENT_ERROR = /ResourceExhausted|no instances available|overloaded|tem
 // on their own model rather than silently landing somewhere they did not ask for.
 function isDefaultRoute() {
     return !getApiKey()
-        && !(localStorage.getItem('or_proxy_url') || "").trim()
-        && !(localStorage.getItem('or_model')     || "").trim();
+        && !(local.get('or_proxy_url') || "").trim()
+        && !(local.get('or_model')     || "").trim();
 }
 
 export async function callAPI(endpoint, headers, body, onRetry = null) {
@@ -405,13 +429,18 @@ export async function callAPI(endpoint, headers, body, onRetry = null) {
     // storage, or an entry saved before this rule existed. Throwing here means
     // the call sites render their usual "Connection lost." while the operator
     // still gets told why in the system log.
-    const customModel = (localStorage.getItem('or_model') || "").trim();
-    if (customModel && !isCustomModelAllowed(getApiKey(), localStorage.getItem('or_proxy_url'))) {
+    if (!endpoint) {
+        sysLog(ENDPOINT_MSG, "err");
+        throw new Error("Invalid endpoint.");
+    }
+    const customModel = (local.get('or_model') || "").trim();
+    if (customModel && !isCustomModelAllowed(getApiKey(), local.get('or_proxy_url'))) {
         sysLog(MODEL_GATE_MSG, "err");
         throw new Error("Custom model not permitted on the default route.");
     }
 
     const canFallback = isDefaultRoute();
+    const timeoutMs   = canFallback ? CHAT_TIMEOUT_MS : OWN_ROUTE_TIMEOUT_MS;
 
     for (let attempt = 1; ; attempt++) {
         // Only the last attempt switches models — the default is the better
@@ -419,8 +448,10 @@ export async function callAPI(endpoint, headers, body, onRetry = null) {
         const sendBody = (canFallback && attempt === MAX_ATTEMPTS)
             ? { ...body, model: fallbackModel }
             : body;
+        const request = new AbortController();
+        const timer   = setTimeout(() => request.abort(), timeoutMs);
         try {
-            const res  = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(sendBody) });
+            const res  = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(sendBody), signal: request.signal });
             // A gateway failure can arrive as an HTML page. Keep the status in
             // the message so TRANSIENT_ERROR can still recognise a 502/503.
             const data = await res.json().catch(() => {
@@ -446,10 +477,15 @@ export async function callAPI(endpoint, headers, body, onRetry = null) {
             }
             return stripPrefix(data.choices[0].message.content);
         } catch (err) {
+            clearTimeout(timer);
+            // Not retried: the operator has waited long enough. It also covers the body.
+            if (request.signal.aborted) throw new Error("No reply before the deadline.");
             if (attempt >= MAX_ATTEMPTS || !TRANSIENT_ERROR.test(err.message)) throw err;
             sysLog(`Signal interrupted — retransmitting (${attempt}/${MAX_ATTEMPTS - 1}).`, "warn");
             onRetry?.(attempt);
             await new Promise(r => setTimeout(r, RETRY_DELAY_MS * attempt));
+        } finally {
+            clearTimeout(timer);
         }
     }
 }
@@ -464,8 +500,7 @@ export function saveToAgentLog(agentId, sender, text, color) {
     const key  = `chat_log_${agentId}`;
     const logs = readJsonArray(key);
     logs.push({ sender, text, color });
-    try { localStorage.setItem(key, JSON.stringify(logs)); }
-    catch (err) { console.error('Could not write chat log:', err); }
+    local.set(key, JSON.stringify(logs));
 }
 
 // ============================================================================
@@ -510,8 +545,9 @@ export function sysLog(message, type = "sys") {
         const targetDrawerEntry = logDrawerOutput?.lastChild;
         (async () => {
             try {
-                const model = localStorage.getItem('or_model') || defaultModel;
+                const model = local.get('or_model') || defaultModel;
                 const { endpoint, headers } = buildRequestTarget();
+                if (!endpoint) return;
                 const res  = await fetch(endpoint, {
                     method: "POST", headers,
                     body: JSON.stringify({

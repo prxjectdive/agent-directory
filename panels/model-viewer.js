@@ -233,7 +233,7 @@ export function initModelViewer(container) {
     // Render loop
     (function animate() {
         animFrameId = requestAnimationFrame(animate);
-        if (!wrapperEl.clientWidth) return;   // hidden tab — nothing to draw
+        if (!isOnScreen()) return;   // hidden tab or closed drawer, nothing to draw
         controls.update();
         if (filmPass) filmPass.uniforms.time.value = clock.getElapsedTime();
         composer.render();
@@ -246,6 +246,14 @@ function mountViewer(container) {
     container.style.padding       = '1.5vw';
     container.style.overflow      = 'hidden';
     container.append(...viewerEls);
+}
+
+// The closed mobile drawer is only moved off-screen, so it still has a size
+function isOnScreen() {
+    const box = wrapperEl.getBoundingClientRect();
+    return box.width > 0 && box.height > 0
+        && box.right > 0 && box.left < window.innerWidth
+        && box.bottom > 0 && box.top < window.innerHeight;
 }
 
 // ============================================================================

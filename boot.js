@@ -8,6 +8,8 @@ import {
 } from './core.js';
 import { openChatInterface } from './chat.js';
 import { connectDecider, decider } from './decider-bridge.js';
+import { local, session } from './storage.js';
+import { ENDPOINT_MSG, isValidEndpoint } from './endpoint.js';
 import { initMusicPlayer } from './panels/music-player.js';
 import { initModelViewer, loadAgentModel, unloadAgentModel, handleResize as modelViewerResize, MODEL_REGISTRY } from './panels/model-viewer.js';
 
@@ -35,6 +37,13 @@ document.addEventListener('securitypolicyviolation', (e) => {
 });
 
 // ============================================================================
+// STORAGE REPORTING
+// ============================================================================
+document.addEventListener('storage-failed', () => {
+    sysLog("Local storage unavailable. New records last until reload.", "err");
+});
+
+// ============================================================================
 // DOM REFS
 // ============================================================================
 const screenEl        = document.getElementById('screen');
@@ -50,6 +59,9 @@ const cfgProxyUrl     = document.getElementById('cfg-proxy-url');
 const cfgApiKey       = document.getElementById('cfg-api-key');
 const cfgModel        = document.getElementById('cfg-model');
 const cfgModelError   = document.getElementById('cfg-model-error');
+// Built here rather than in index.html, which can be an older cached copy
+const cfgEndpointError = Object.assign(document.createElement('p'), { id: 'cfg-endpoint-error', className: 'config-error', hidden: true });
+cfgProxyUrl.after(cfgEndpointError);
 const cfgOpName       = document.getElementById('cfg-op-name');
 const cfgUserInfo     = document.getElementById('cfg-user-info');
 const cfgRememberKey  = document.getElementById('cfg-remember-key');
@@ -80,6 +92,25 @@ const modelDrawer     = document.getElementById('model-drawer');
 const modelOverlay    = document.getElementById('model-overlay');
 const modelDrawerOutput = document.getElementById('model-drawer-output');
 const modelDrawerClose  = document.getElementById('model-drawer-close');
+
+// ============================================================================
+// RETURNING TO THE GRID
+// ============================================================================
+// Every view pushed over the grid records how deep it is. Leaving by button goes back
+// that far: replacing the entry instead would leave a Back press that does nothing.
+let returning = false;
+
+function returnToGrid() {
+    const depth = history.state?.depth;
+    if (depth > 0) {
+        returning = true;       // the view is already closed when the popstate arrives
+        history.go(-depth);
+    } else {
+        history.replaceState({ view: 'grid' }, '');
+    }
+}
+
+document.addEventListener('nav-returned', returnToGrid);
 
 // ============================================================================
 // DESKTOP PANEL TABS
@@ -194,7 +225,7 @@ function showMain() {
     loadStoredDates();
     initSystemConfig();
     if (!isMobile) initModelViewer(panelModel);
-    history.replaceState({ view: 'grid' }, '');
+    returnToGrid();     // a reload can land on a chat's entry
     sysLog("SYSTEM BOOT COMPLETE.", "sys");
     sysLog("Operator logged in to agent directory.", "warn");
     if (migrated) {
@@ -212,17 +243,24 @@ function setModelError(show) {
     cfgModelError.textContent = show ? MODEL_GATE_MSG : "";
     cfgModelError.hidden      = !show;
     // Either field resolves it, so both are flagged — the operator picks one.
-    cfgProxyUrl.classList.toggle('flag-required', show);
+    cfgProxyUrl.classList.toggle('flag-required', show || !cfgEndpointError.hidden);
     cfgApiKey.classList.toggle('flag-required', show);
 }
 
+function setEndpointError(show) {
+    cfgEndpointError.textContent = show ? ENDPOINT_MSG : "";
+    cfgEndpointError.hidden      = !show;
+    cfgProxyUrl.classList.toggle('flag-required', show || !cfgModelError.hidden);
+}
+
 function initSystemConfig() {
-    cfgProxyUrl.value       = localStorage.getItem('or_proxy_url') || "";
+    cfgProxyUrl.value       = local.get('or_proxy_url') || "";
     cfgApiKey.value         = getApiKey();
     cfgRememberKey.checked  = isRememberApiKey();
-    cfgModel.value          = localStorage.getItem('or_model')     || "";
-    cfgOpName.value         = localStorage.getItem('cfg_op_name')  || "";
-    cfgUserInfo.value       = localStorage.getItem('cfg_user_info') || "";
+    cfgModel.value          = local.get('or_model')     || "";
+    cfgOpName.value         = local.get('cfg_op_name')  || "";
+    cfgUserInfo.value       = local.get('cfg_user_info') || "";
+    setEndpointError(false);
     setModelError(false);
 }
 
@@ -231,6 +269,8 @@ function initSystemConfig() {
 [cfgModel, cfgApiKey, cfgProxyUrl].forEach(field =>
     field.addEventListener('input', () => { if (!cfgModelError.hidden) setModelError(false); })
 );
+
+cfgProxyUrl.addEventListener('input', () => { if (!cfgEndpointError.hidden) setEndpointError(false); });
 
 // Unticking the box is itself the instruction to stop persisting — it takes
 // effect now, not on save, so the key never outlives the operator's intent.
@@ -264,6 +304,31 @@ function setFailsafeMode(on) {
 // projects' data — see SITE-NOTES.md.
 const APP_KEYS     = ['or_proxy_url', 'or_model', 'or_api_key', 'or_api_key_remember', 'cfg_op_name', 'cfg_user_info'];
 const APP_PREFIXES = ['chat_log_', 'eval_date_'];
+// Each tab has its own session storage, so a wipe leaves a timestamp for the others.
+// Open tabs get it as an event, sleeping ones compare it when they next load.
+const FAILSAFE_AT   = 'failsafe_at';
+const FAILSAFE_SEEN = 'failsafe_seen';
+
+// Only this tab's copies: the event can arrive late, after new data was saved elsewhere
+function honourFailsafe(at) {
+    if (!at || session.get(FAILSAFE_SEEN) === at) return false;
+    session.remove('or_api_key');
+    session.set(FAILSAFE_SEEN, at);
+    return true;
+}
+
+window.addEventListener('storage', (e) => {
+    if (e.key !== FAILSAFE_AT || !honourFailsafe(e.newValue)) return;
+    sealChatLogs();
+    location.reload();
+});
+honourFailsafe(local.get(FAILSAFE_AT));
+// A tab restored from the page cache got neither the event nor a load
+window.addEventListener('pageshow', (e) => {
+    if (!e.persisted || !honourFailsafe(local.get(FAILSAFE_AT))) return;
+    sealChatLogs();
+    location.reload();
+});
 
 function purgeDeciderFiles() {
     // By prefix: other projects on this origin share Cache Storage too
@@ -275,15 +340,14 @@ function purgeDeciderFiles() {
 }
 
 function wipeLocalData() {
-    const doomed = [];
-    for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (APP_KEYS.includes(k) || APP_PREFIXES.some(p => k.startsWith(p))) doomed.push(k);
-    }
-    doomed.forEach(k => localStorage.removeItem(k));
+    const doomed = local.keys().filter(k => APP_KEYS.includes(k) || APP_PREFIXES.some(p => k.startsWith(p)));
+    doomed.forEach(k => local.remove(k));
     forgetApiKey();   // also clears the session copy
     purgeDeciderFiles();
     sealChatLogs();
+    const at = String(Date.now());
+    session.set(FAILSAFE_SEEN, at);
+    local.set(FAILSAFE_AT, at);
     return doomed.length;
 }
 
@@ -311,7 +375,7 @@ btnOpenConfig.addEventListener('click', () => {
     // never show something storage no longer agrees with. Also clears any leftover
     // validation state, so the panel always opens clean.
     initSystemConfig();
-    history.pushState({ view: 'config' }, '');
+    history.pushState({ view: 'config', depth: (history.state?.depth ?? 0) + 1 }, '');
 });
 
 btnCloseConfig.addEventListener('click', () => {
@@ -329,7 +393,7 @@ btnCloseConfig.addEventListener('click', () => {
     btnOpenConfig.style.display   = 'block';
     screenEl.scrollTop            = gridScrollPosition;
     initSystemConfig();
-    history.replaceState({ view: 'grid' }, '');
+    returnToGrid();
 });
 
 btnSaveConfig.addEventListener('click', () => {
@@ -340,17 +404,22 @@ btnSaveConfig.addEventListener('click', () => {
     // Refuse the whole save, not just the model field. Writing the rest would
     // leave the panel showing a model the site is not going to use. The panel
     // stays open with every entry intact, so nothing typed is lost.
+    if (proxyUrl && !isValidEndpoint(proxyUrl)) {
+        setEndpointError(true);
+        cfgProxyUrl.focus();
+        return;
+    }
     if (model && !isCustomModelAllowed(apiKey, proxyUrl)) {
         setModelError(true);
         cfgModel.focus();
         return;
     }
 
-    localStorage.setItem('or_proxy_url', proxyUrl);
+    local.set('or_proxy_url', proxyUrl);
     setApiKey(apiKey, cfgRememberKey.checked);
-    localStorage.setItem('or_model',     model);
-    localStorage.setItem('cfg_op_name',  cfgOpName.value.trim());
-    localStorage.setItem('cfg_user_info', cfgUserInfo.value.trim());
+    local.set('or_model',     model);
+    local.set('cfg_op_name',  cfgOpName.value.trim());
+    local.set('cfg_user_info', cfgUserInfo.value.trim());
     sysLog("Operator modified System Configuration settings.", "warn");
     btnCloseConfig.click();
 });
@@ -360,7 +429,7 @@ btnSaveConfig.addEventListener('click', () => {
 // ============================================================================
 function loadStoredDates() {
     document.querySelectorAll('.card').forEach(card => {
-        const saved = localStorage.getItem(`eval_date_${card.getAttribute('data-agent-id')}`);
+        const saved = local.get(`eval_date_${card.getAttribute('data-agent-id')}`);
         const span  = card.querySelector('.eval-date');
         if (saved && span) span.textContent = saved;
     });
@@ -378,7 +447,7 @@ evalButtons.forEach(button => {
             const d       = new Date();
             const dateStr = `${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}/${d.getFullYear()}`;
             dateSpan.textContent = dateStr;
-            localStorage.setItem(`eval_date_${agentId}`, dateStr);
+            local.set(`eval_date_${agentId}`, dateStr);
         }
         openChatInterface(agentId);
     });
@@ -412,6 +481,10 @@ showMain();
 // ============================================================================
 window.addEventListener('popstate', (e) => {
     const view = e.state?.view;
+    if (returning) {
+        returning = false;
+        if (view === 'grid' && !activeAgentId && configPanel.style.display !== 'flex') return;
+    }
 
     if (view === 'grid') {
         // Back from chat or config

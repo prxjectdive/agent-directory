@@ -675,6 +675,11 @@
             .tp-artist, .tp-album { font-size: 0.8em; }
         }
 
+        /* The side tabs hang 25px outside their panel */
+        @media (min-width: 851px) {
+            body { padding-right: max(2vw, 27px); }
+        }
+
         /* Small phones: the comm module keeps its size and the title gives way, so
            push-to-talk never ends up off-screen or under the side tabs */
         @media (max-width: 399px) {
@@ -692,6 +697,35 @@
             .chat-status-area  { flex: none; padding-right: 20px; }     /* clear of the tabs */
             #chat-agent-title  { font-size: 18px; max-width: 7.6em; }   /* wrap before WITH, not inside the agent's name */
             #comms-root        { align-self: flex-end; }
+        }
+
+        /* Short screens, mostly landscape phones: margins give way so the chat log and
+           SEND fit. Last in the sheet, so it wins over the rules for width. */
+        @media (max-height: 500px) {
+            #screen                { padding: 8px 12px; }
+            #chat-interface        { padding: 0; }
+            #btn-back-grid         { margin-bottom: 6px !important; padding: 6px; font-size: 11px !important; }
+            .chat-header-top       { margin: 0 0 6px; }
+            .chat-status-area      { padding-top: 0; min-width: 0; }
+            .chat-header hr        { display: none; }
+            #chat-history          { margin-bottom: 6px; padding: 8px; }
+            .chat-subtext          { display: none; }
+            #btn-send-chat         { margin-top: 6px !important; }
+        }
+        /* With some width, the header folds into two columns and SEND joins the box */
+        @media (max-height: 500px) and (min-width: 460px) {
+            .chat-header           { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 20px; margin-bottom: 6px; }
+            .chat-header-top       { display: contents; }
+            #btn-back-grid         { grid-column: 1; grid-row: 1; justify-self: start; }
+            .chat-status-area      { grid-column: 1; grid-row: 2; }
+            #comms-root            { grid-column: 2; grid-row: 1 / span 2; }
+            #chat-agent-title      { font-size: 16px; }
+            .chat-input-area       { flex-wrap: nowrap; }
+            #chat-input            { min-width: 0; }
+            #btn-send-chat         { width: auto !important; margin-top: 0 !important; }
+        }
+        @media (max-height: 500px) and (max-width: 850px) {
+            #chat-interface        { padding-right: 24px; }     /* clear of the side tabs */
         }
     </style>
 </head>
