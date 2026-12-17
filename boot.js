@@ -7,6 +7,7 @@ import {
     isCustomModelAllowed, MODEL_GATE_MSG, sealChatLogs
 } from './core.js';
 import { openChatInterface } from './chat.js';
+import { connectDecider, decider } from './decider-bridge.js';
 import { initMusicPlayer } from './panels/music-player.js';
 import { initModelViewer, loadAgentModel, unloadAgentModel, handleResize as modelViewerResize, MODEL_REGISTRY } from './panels/model-viewer.js';
 
@@ -20,7 +21,7 @@ import { initModelViewer, loadAgentModel, unloadAgentModel, handleResize as mode
 //
 // Note the blind spot: a module worker whose *import graph* is refused reports
 // nothing here, because the violation happens inside the worker and the worker
-// never runs to report it. Nothing uses workers today (worker-src is 'none').
+// never runs to report it. The decider's model runs in one.
 document.addEventListener('securitypolicyviolation', (e) => {
     // Chrome reports the granular directive (script-src-elem, style-src-attr).
     // The policy only spells out the base ones, so point at the line that
@@ -264,6 +265,15 @@ function setFailsafeMode(on) {
 const APP_KEYS     = ['or_proxy_url', 'or_model', 'or_api_key', 'or_api_key_remember', 'cfg_op_name', 'cfg_user_info'];
 const APP_PREFIXES = ['chat_log_', 'eval_date_'];
 
+function purgeDeciderFiles() {
+    // By prefix: other projects on this origin share Cache Storage too
+    try {
+        globalThis.caches?.keys()
+            .then(names => Promise.all(names.filter(n => n.startsWith('prxjectdive-decider-')).map(n => caches.delete(n))))
+            .catch(() => {});
+    } catch { /* storage is blocked, so there is nothing to delete */ }
+}
+
 function wipeLocalData() {
     const doomed = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -272,6 +282,7 @@ function wipeLocalData() {
     }
     doomed.forEach(k => localStorage.removeItem(k));
     forgetApiKey();   // also clears the session copy
+    purgeDeciderFiles();
     sealChatLogs();
     return doomed.length;
 }
@@ -371,6 +382,20 @@ evalButtons.forEach(button => {
         }
         openChatInterface(agentId);
     });
+});
+
+// ============================================================================
+// DECIDER HOST
+// ============================================================================
+// Everything the decider may touch on this site. Anything it turns out to need
+// is added here and in decider/README.md.
+connectDecider({ isMobile: () => isMobile });
+
+// Voice input is all that uses it, so the 200 MB waits for comms, and phones skip it
+// (untested there). Until it's ready, voice messages send as cleaned.
+document.addEventListener('comms-changed', (e) => {
+    if (!e.detail.enabled) decider.unload();
+    else if (!isMobile) decider.load();
 });
 
 // ============================================================================

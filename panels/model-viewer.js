@@ -1,5 +1,5 @@
 // ============================================================================
-// MODEL VIEWER — Three.js 3D model panel with CRT post-processing
+// MODEL VIEWER — Three.js 3D model panel with post-processing
 // ============================================================================
 // Three.js is vendored under vendor/three/ — see vendor/README.md. Imports
 // are relative rather than bare so the page needs no inline <script type="importmap">,
@@ -58,18 +58,6 @@ export function initModelViewer(container) {
     const canvas = document.createElement('canvas');
     canvas.style.cssText = 'width:100%; height:100%; display:block;';
     wrapperEl.appendChild(canvas);
-
-    // CRT scanline overlay
-    const crt = document.createElement('div');
-    crt.style.cssText = `
-        position:absolute; top:0; left:0; right:0; bottom:0;
-        pointer-events:none; z-index:2;
-        background:
-            linear-gradient(rgba(18,16,16,0) 50%, rgba(0,0,0,0.18) 50%),
-            linear-gradient(90deg, rgba(255,255,255,0.01), rgba(255,255,255,0.005), rgba(255,255,255,0.01));
-        background-size: 100% 3px, 3px 100%;
-    `;
-    wrapperEl.appendChild(crt);
 
     // Loading overlay
     const loadOverlay = document.createElement('div');
@@ -171,15 +159,14 @@ export function initModelViewer(container) {
     controls.target.set(0, 1, 0);
     controls.update();
 
-    // ---- Post-processing: B&W + chromatic aberration + grain + scanlines ----
+    // ---- Post-processing: B&W + chromatic aberration + grain + vignette ----
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
 
     filmPass = new ShaderPass({
         uniforms: {
-            tDiffuse:   { value: null },
-            time:       { value: 0.0 },
-            resolution: { value: new THREE.Vector2(W, H) },
+            tDiffuse: { value: null },
+            time:     { value: 0.0 },
         },
         vertexShader: /* glsl */`
             varying vec2 vUv;
@@ -191,7 +178,6 @@ export function initModelViewer(container) {
         fragmentShader: /* glsl */`
             uniform sampler2D tDiffuse;
             uniform float     time;
-            uniform vec2      resolution;
             varying vec2      vUv;
 
             float rand(vec2 co) {
@@ -229,10 +215,6 @@ export function initModelViewer(container) {
                 // Film grain
                 float grain = rand(uv + fract(time * 0.09)) - 0.5;
                 col += grain * 0.045;
-
-                // Scanlines — subtle horizontal banding
-                float sl = sin(uv.y * resolution.y * 3.14159) * 0.5 + 0.5;
-                col *= 0.93 + sl * 0.07;
 
                 // Vignette
                 vec2 vig = (uv - 0.5) * 2.0;
@@ -278,9 +260,6 @@ export function handleResize() {
     camera.updateProjectionMatrix();
     renderer.setSize(W, H);
     composer.setSize(W, H);
-    if (filmPass?.uniforms?.resolution) {
-        filmPass.uniforms.resolution.value.set(W, H);
-    }
 }
 
 // ============================================================================

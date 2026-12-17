@@ -7,6 +7,9 @@ executable surface of the site is fixed at whatever is committed here.
 |---|---|---|---|
 | `three/` | [three](https://github.com/mrdoob/three.js) | 0.160.0 | MIT |
 
+The decider keeps its own runtime with its engine, see
+`../decider/engines/bekko/README.md`.
+
 ## three/
 
 Fetched from `https://cdn.jsdelivr.net/npm/three@0.160.0/`, following the static

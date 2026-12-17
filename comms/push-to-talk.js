@@ -4,6 +4,7 @@
 // One message at a time, from press until its transcript is handed over. The
 // agent it goes to is fixed at press (see dictation.begin in README.md).
 import { toMessage } from './stt/transcript-text.js';
+import { createNameSense } from './stt/name-sense.js';
 
 const MAX_RECORDING_MS = 60000;     // the Worker's size cap assumes this
 const FAILURES = {
@@ -13,6 +14,7 @@ const FAILURES = {
 const LOST = 'Voice transmission lost.';
 
 export function createPushToTalk({ stt, ui, host, isEnabled, onPress }) {
+    const settleNames = createNameSense(host.decider);
     let current = null;
 
     function finish(take) {
@@ -74,8 +76,10 @@ export function createPushToTalk({ stt, ui, host, isEnabled, onPress }) {
         ui.showTranscribing();
 
         try {
-            const text = toMessage(await take.recording.stop());
+            const cleaned = toMessage(await take.recording.stop());
             if (current !== take) return;   // disabled meanwhile
+            const text = await settleNames(cleaned, take.abort.signal);
+            if (current !== take) return;
             finish(take);
             if (text) {
                 take.message.send(text);

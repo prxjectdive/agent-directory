@@ -20,21 +20,24 @@
       than an <img>, so they are policed by connect-src and not img-src. Neither
       scheme can reach the network; without them the 3D models load untextured.
 
-      worker-src is 'none' because nothing uses a worker. If one is added, note
-      that Chrome checks a module worker's whole static import graph against
-      worker-src, not just the top-level worker URL.
+      worker-src is 'self' for the decider's model. Chrome checks a module worker's
+      whole static import graph against worker-src, not just the top-level worker
+      URL. The two Hugging Face entries are that model's download: its repo only,
+      and the CDN it redirects to.
     -->
     <meta http-equiv="Content-Security-Policy" content="
         default-src 'none';
         script-src 'self';
-        worker-src 'none';
+        worker-src 'self';
         style-src 'self' 'unsafe-inline';
         img-src 'self' data: blob:;
         media-src 'self';
         font-src 'self';
         connect-src 'self' blob: data:
             https://proxy.prxjectdive.workers.dev
-            https://openrouter.ai;
+            https://openrouter.ai
+            https://huggingface.co/hotchpotch/bekko-system-one-v0-68m/
+            https://*.hf.co;
         base-uri 'none';
         form-action 'none';
         object-src 'none';
@@ -129,7 +132,7 @@
 
         #screen-content {
             z-index: 5; min-height: 100%; display: flex; flex-direction: column; flex: 1;
-            animation: textFlicker 0.12s infinite; position: relative;
+            position: relative;
         }
 
         #main-content { display: none; flex-direction: column; flex: 1; }
@@ -184,7 +187,7 @@
             flex: 1; overflow-y: auto; scrollbar-width: none; font-size: 0.8em;
             color: #72a87c; line-height: 1.5; z-index: 5;
             display: flex; flex-direction: column;
-            animation: textFlicker 0.12s infinite; position: relative;
+            position: relative;
         }
         #terminal-output::-webkit-scrollbar { display: none; }
 
@@ -207,22 +210,10 @@
             position: absolute; top: 0; left: 0; right: 0; bottom: 0;
             pointer-events: none; z-index: 10; border-radius: inherit; overflow: hidden;
         }
-        .crt-overlays::before {
-            content: " "; display: block; position: absolute; top: 0; left: 0; bottom: 0; right: 0;
-            background: linear-gradient(rgba(18,16,16,0) 50%, rgba(0,0,0,0.25) 50%),
-                        linear-gradient(90deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01), rgba(255,255,255,0.02));
-            background-size: 100% 3px, 3px 100%;
-        }
         .crt-overlays::after {
             content: " "; display: block; position: absolute; top: 0; left: 0; bottom: 0; right: 0;
             background: radial-gradient(circle, rgba(0,0,0,0) 55%, rgba(0,0,0,0.4) 100%);
             box-shadow: inset 0 0 50px rgba(0,0,0,0.5);
-        }
-
-        @keyframes textFlicker {
-            0%   { opacity: 0.98; }
-            50%  { opacity: 0.94; }
-            100% { opacity: 0.98; }
         }
 
         /* =========================================
@@ -668,21 +659,13 @@
             .chat-header-top { align-items: center; margin-top: 10px; }
             .chat-status-area { padding-top: 0; }
 
-            /* Brighter tabs so they show through scanlines */
+            /* Brighter tabs on small screens */
             #log-tab, #tape-tab, #model-tab { color: #a3ffaa; text-shadow: 0 0 8px rgba(163,255,170,0.8); border-color: #555; }
 
             /* Disable edge vignette on mobile */
             .crt-overlays::after { display: none; }
             #monitor { box-shadow: none; }
 
-            /* CRT scanlines on drawers — no flicker/opacity, just scanlines */
-            .side-drawer::before {
-                content: " "; pointer-events: none;
-                position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-                background: linear-gradient(rgba(18,16,16,0) 50%, rgba(0,0,0,0.12) 50%);
-                background-size: 100% 3px;
-                z-index: 1; border-radius: inherit;
-            }
         #tape-drawer { overflow-y: auto; padding-bottom: 24px; }
             .tp-cover-wrap     { max-height: 80px; }
             .tp-btn            { font-size: 0.7em !important; padding: 5px 6px; }

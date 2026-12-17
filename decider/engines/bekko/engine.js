@@ -1,0 +1,134 @@
+// ============================================================================
+// BEKKO — decider engine for Bekko System One v0 68M
+// ============================================================================
+// Contract in ../../README.md, setup and license in README.md.
+import { MODEL_BASE, FILES, CACHE, RUNTIME_BASE, DEVICES } from './config.js';
+
+function unsupported(message) {
+    return Object.assign(new Error(message), { code: 'UNSUPPORTED' });
+}
+
+async function findStored(url) {
+    try {
+        return await (await caches.open(CACHE)).match(url);
+    } catch {
+        return undefined;   // storage is blocked
+    }
+}
+
+async function download({ name, bytes }, { signal, onBytes }) {
+    const url      = MODEL_BASE + name;
+    const stored   = await findStored(url);
+    const response = stored ?? await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
+
+    // Filled in place, so 200 MB isn't held twice
+    const file   = new Uint8Array(bytes);
+    const reader = response.body.getReader();
+    let at = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        signal.throwIfAborted();    // a stored file doesn't stop by itself
+        if (done) break;
+        if (at + value.length > bytes) {
+            reader.cancel().catch(() => {});
+            throw new Error(`${name}: larger than expected.`);
+        }
+        file.set(value, at);
+        at += value.length;
+        onBytes(value.length);
+    }
+    if (at !== bytes) throw new Error(`${name}: incomplete.`);
+    signal.throwIfAborted();
+    return { url, buffer: file.buffer, stored: !!stored };
+}
+
+export function createEngine() {
+    const life    = new AbortController();
+    const waiting = new Map();
+    let worker = null;
+    let broken = null;
+    let nextId = 0;
+
+    function stop(error) {
+        broken ??= error;
+        life.abort();
+        worker?.terminate();
+        worker = null;
+        for (const { reject } of waiting.values()) reject(broken);
+        waiting.clear();
+    }
+
+    function send(type, body, transfer = []) {
+        if (!worker) return Promise.reject(broken ?? new Error('Bekko is not loaded.'));
+        return new Promise((resolve, reject) => {
+            const id = ++nextId;
+            waiting.set(id, { resolve, reject });
+            worker.postMessage({ id, type, body }, transfer);
+        });
+    }
+
+    function startWorker() {
+        worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+        worker.onerror = (event) => stop(new Error(`Bekko worker failed: ${event.message || 'could not start'}`));
+        worker.onmessage = ({ data: { id, result, error } }) => {
+            const call = waiting.get(id);
+            if (!call) return;
+            waiting.delete(id);
+            if (error === undefined) call.resolve(result);
+            else call.reject(new Error(error));
+        };
+    }
+
+    return {
+        async load({ signal, onProgress }) {
+            if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined' || !globalThis.crypto?.subtle) {
+                throw unsupported('Bekko needs workers, WebAssembly and a secure context.');
+            }
+            const cancel = () => stop(new Error('Bekko load cancelled.'));
+            signal.addEventListener('abort', cancel);
+            try {
+                signal.throwIfAborted();
+                const total = Object.values(FILES).reduce((sum, file) => sum + file.bytes, 0);
+                let loaded = 0;
+                const onBytes = (count) => onProgress({ loaded: loaded += count, total });
+                const get = (file) => download(file, { signal: life.signal, onBytes });
+                const [model, vocabulary, tokenizerConfig] = await Promise.all(
+                    [FILES.model, FILES.tokenizer, FILES.tokenizerConfig].map(get),
+                );
+                startWorker();
+                // Checked over there: hashing copies 200 MB, which froze the page here
+                const files = {
+                    model:           { ...model, sha256: FILES.model.sha256 },
+                    vocabulary:      { ...vocabulary, sha256: FILES.tokenizer.sha256 },
+                    tokenizerConfig: { ...tokenizerConfig, sha256: FILES.tokenizerConfig.sha256 },
+                };
+                const { device } = await send(
+                    'load',
+                    { runtime: RUNTIME_BASE, devices: DEVICES, cache: CACHE, files },
+                    Object.values(files).map(file => file.buffer),
+                );
+                console.info(`Decider: Bekko ready on ${device}.`);
+            } catch (err) {
+                stop(err);
+                throw err;
+            } finally {
+                signal.removeEventListener('abort', cancel);
+            }
+        },
+
+        // One pass per question: Bekko reads the instructions together with the state
+        async decide({ state, questions }, { signal }) {
+            const results = [];
+            for (const { type, instructions, options } of questions) {
+                // A run can't be interrupted, so a cancel takes effect between questions
+                results.push(signal.aborted ? null : await send('decide', { state, question: { type, instructions, options } }));
+            }
+            return results;
+        },
+
+        unload() {
+            stop(new Error('Bekko was unloaded.'));
+        },
+    };
+}

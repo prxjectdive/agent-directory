@@ -16,6 +16,7 @@ tts/spoken-names.js      code names as they are said, for TTS only
 tts/radio-effect.js      the radio sound, and the static when an agent is cut off
 tts/fish/                S3 Pro on OpenRouter, pronunciation and code filter
 stt/transcript-text.js   what gets sent: tags removed, agent names fixed
+stt/name-sense.js        then dive, skin, soul and midnight: the name or the word
 stt/fish/                Transcribe 2 Pro on OpenRouter
 ```
 
@@ -101,6 +102,7 @@ changing it there too and redeploying.
 | `log(message, type)` | system log |
 | `isMobile()` | layout and device check |
 | `isBusy()` | a reply is in flight |
+| `decider` | this system's decisions: `define(name, spec)` returns the ask. See `../decider/README.md`. Without it transcripts are sent as cleaned |
 | `announce(enabled)` | comms went on or off: the site writes the line into the chat and reacts (the Tape Player is off while comms are on). Call it on every change |
 | `dictation.begin()` | start a voice message for the agent on screen, or `null` if none can start. Sending is blocked until one of the three calls below, so every message must end in exactly one. None touches the text box |
 | `.send(text)` | send to that agent, even if the operator has left. Never runs a command |
@@ -116,7 +118,8 @@ Scope every CSS selector under `#comms-root`.
 The policy has to be in `index.html`. Today's comms need no entries of their own:
 the Worker and OpenRouter are already allowed for chat, and the voice clips are part
 of the site. An engine that loads scripts, WASM, workers or models from elsewhere
-will need entries. `worker-src` is `'none'`, so a worker needs that changed.
+will need entries. `worker-src 'self'` and the Hugging Face hosts are the decider's:
+leave them when changing comms.
 
 `blob:` in connect-src and img-src belongs to the 3D viewer. Leave it.
 

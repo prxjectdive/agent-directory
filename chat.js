@@ -13,6 +13,7 @@ import {
     readChatLog, buildRequestTarget, requestTranscription, requestSpeech, isKnownAgent, makeSpan, isMobile
 } from './core.js';
 import { comms, connectComms } from './comms-bridge.js';
+import { decider } from './decider-bridge.js';
 import { renderMarkdown } from './markdown.js';
 
 // ============================================================================
@@ -675,6 +676,7 @@ connectComms({
         addMessageToChat("SYSTEM", on ? COMMS_ON_MSG : COMMS_OFF_MSG, SYSTEM_COLOR);
     },
     dictation: { begin: beginDictation },
+    decider:   decider.connect('comms'),
     requestTranscription,
     requestSpeech,
 });

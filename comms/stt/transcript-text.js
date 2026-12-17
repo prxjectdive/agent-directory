@@ -2,7 +2,7 @@
 // TRANSCRIPT TEXT — turns what the transcriber heard into what gets sent
 // ============================================================================
 // Only spellings that can't be ordinary words are corrected. Dive, soul and skin
-// are left for the model to read in context, which is why SOL must be all caps.
+// are left for name-sense.js to judge, which is why SOL must be all caps.
 // Names are never plural, so an s on the end is possessive: D1VEs is D1-VE's.
 // No lookbehind: Safari before 16.4 cannot parse it.
 const NAMES = [
