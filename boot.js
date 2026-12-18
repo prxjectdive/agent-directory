@@ -11,6 +11,10 @@ import { connectDecider, decider } from './decider-bridge.js';
 import { local, session } from './storage.js';
 import { ENDPOINT_MSG, isValidEndpoint } from './endpoint.js';
 import { initMusicPlayer } from './panels/music-player.js';
+import { initWiredBanner, closeWiredUpdates } from './wired/banner.js';
+import { initWiredUsers } from './wired/users.js';
+import { hideWiredToast } from './wired/toast.js';
+import { initWiredProfile } from './wired/profile.js';
 import { initModelViewer, loadAgentModel, unloadAgentModel, handleResize as modelViewerResize, MODEL_REGISTRY } from './panels/model-viewer.js';
 
 // ============================================================================
@@ -73,9 +77,9 @@ const evalButtons     = document.querySelectorAll('.eval-trigger');
 
 // Desktop panel tabs
 const panelTabs       = document.querySelectorAll('.panel-tab');
-const panelLog        = document.getElementById('panel-log');
-const panelTape       = document.getElementById('panel-tape');
 const panelModel      = document.getElementById('panel-model');
+// panel-<name> for every data-panel: AGENTS' and WIRED's alike
+const panels          = Object.fromEntries([...panelTabs].map(t => [t.dataset.panel, document.getElementById(`panel-${t.dataset.panel}`)]));
 
 // Mobile drawers
 const logTab          = document.getElementById('log-tab');
@@ -120,12 +124,73 @@ panelTabs.forEach(tab => {
         const target = tab.dataset.panel;
         panelTabs.forEach(t => t.classList.remove('active'));
         tab.classList.add('active');
-        panelLog.style.display   = target === 'log'   ? 'flex' : 'none';
-        panelTape.style.display  = target === 'tape'  ? 'flex' : 'none';
-        panelModel.style.display = target === 'model' ? 'flex' : 'none';
+        for (const [name, panel] of Object.entries(panels)) panel.style.display = name === target ? 'flex' : 'none';
         if (target === 'model') showModelIn(panelModel);
     });
 });
+
+// ============================================================================
+// MAIN PANEL TABS — AGENTS / WIRED (v2.0)
+// ============================================================================
+// WIRED is a layer over the screen, so AGENTS keeps whatever view it was on
+// (grid, config or an open chat) and comes back as it was. Not in history:
+// Back still steps through the directory's own views.
+const mainTabs     = document.querySelectorAll('.main-tab');
+const wiredContent = document.getElementById('wired-content');
+initWiredBanner();
+initWiredUsers();
+initWiredProfile();
+
+mainTabs.forEach(tab => {
+    tab.addEventListener('click', () => {
+        const net = tab.dataset.net;
+        if (tab.classList.contains('active')) return;
+        mainTabs.forEach(t => {
+            const on = t === tab;
+            t.classList.toggle('active', on);
+            t.setAttribute('aria-selected', String(on));
+        });
+        wiredContent.classList.toggle('open', net === 'wired');
+        sidePanelFor(net);
+        followPageScroll();
+        if (net !== 'wired') { closeWiredUpdates(); hideWiredToast(); }
+        sysLog(net === 'wired' ? "Operator dialed into the WIRED. No carrier." : "Operator returned to Agent Directory.");
+    });
+});
+
+// On phones the AGENTS / WIRED tabs sit at the top of the page and scroll away
+// with it. The page is whichever view is showing: the directory's screen, or
+// WIRED over it. Only phones use the value (see .main-tabs in index.html).
+const mainTabsEl = document.querySelector('.main-tabs');
+function followPageScroll() {
+    const page = wiredContent.classList.contains('open') ? wiredContent : screenEl;
+    // Past 60px they're well off the top; no need to keep counting
+    mainTabsEl.style.setProperty('--page-scroll', Math.min(page.scrollTop, 60));
+}
+screenEl.addEventListener('scroll', followPageScroll, { passive: true });
+wiredContent.addEventListener('scroll', followPageScroll, { passive: true });
+
+// A chat or System Configuration open on AGENTS: on phones the AGENTS / WIRED
+// tabs step aside there (see .agent-view in index.html). Both views are shown
+// and hidden through their inline display, so that's what is watched.
+const agentViews = [document.getElementById('chat-interface'), configPanel];
+const syncAgentView = () => document.body.classList.toggle('agent-view',
+    agentViews.some(el => el && el.style.display && el.style.display !== 'none'));
+agentViews.forEach(el => el && new MutationObserver(syncAgentView).observe(el, { attributes: true, attributeFilter: ['style'] }));
+
+// Each page has its own side tabs beside LOGS: TAPE and VIEW on AGENTS, AVATAR
+// (yours) and EVALUATION (the avatar you're evaluating) on WIRED. Each page
+// remembers which was open, and switching pages reopens that one (LOGS the
+// first time). The tape keeps playing while hidden. Open phone drawers close
+// on the way.
+const lastPanel = { agents: 'log', wired: 'log' };
+function sidePanelFor(net) {
+    const from = net === 'wired' ? 'agents' : 'wired';
+    lastPanel[from] = document.querySelector('.panel-tab.active')?.dataset.panel ?? 'log';
+    document.body.classList.toggle('on-wired', net === 'wired');
+    document.querySelector(`.panel-tab[data-panel="${lastPanel[net]}"]`)?.click();
+    closeAllDrawers();
+}
 
 function showModelIn(container) {
     initModelViewer(container);
@@ -195,10 +260,28 @@ modelTab.addEventListener('click', openModelDrawer);
 modelDrawerClose.addEventListener('click', closeModelDrawer);
 modelOverlay.addEventListener('click', closeModelDrawer);
 
+// ============================================================================
+// MOBILE WIRED DRAWERS — AVATAR and EVALUATION, placeholders for now
+// ============================================================================
+const wiredDrawers = ['avatar', 'evaluation'].map(name => {
+    const drawer  = document.getElementById(`${name}-drawer`);
+    const overlay = document.getElementById(`${name}-overlay`);
+    const close   = () => { drawer.classList.remove('open'); overlay.classList.remove('open'); };
+    document.getElementById(`${name}-tab`).addEventListener('click', () => {
+        closeAllDrawers();
+        drawer.classList.add('open');
+        overlay.classList.add('open');
+    });
+    document.getElementById(`${name}-drawer-close`).addEventListener('click', close);
+    overlay.addEventListener('click', close);
+    return close;
+});
+
 function closeAllDrawers() {
     closeLogDrawer();
     closeTapeDrawer();
     closeModelDrawer();
+    wiredDrawers.forEach(close => close());
 }
 
 // The 3D model belongs to the agent's evaluation — tear it down on exit so the

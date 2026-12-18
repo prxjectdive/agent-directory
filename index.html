@@ -58,7 +58,10 @@
     <title>PRXJECTDIVE</title>
     <meta name="description" content="SYSTEM TERMINAL // DIRECTORY: AGENTS">
     <meta name="theme-color" content="#000000">
-    <link rel="icon" href="favicon.ico" sizes="any">
+    <!-- SVG icon first choice; the .ico is the fallback. The .ico must not say
+         sizes="any" or Chrome prefers it over the SVG -->
+    <link rel="icon" href="favicon.ico" sizes="32x32">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
 
     <!--
       Link previews (Discord, iMessage, X, Slack).
@@ -94,16 +97,22 @@
            ========================================= */
         * { box-sizing: border-box; }
 
+        /* Site font: JetBrains Mono (SIL OFL 1.1, licence in fonts/OFL.txt), served from here because font-src is self */
+        @font-face { font-family: 'JetBrains Mono'; src: url("fonts/JetBrainsMono-Regular.ttf") format("truetype"); font-weight: normal; font-display: swap; }
+        @font-face { font-family: 'JetBrains Mono'; src: url("fonts/JetBrainsMono-Bold.ttf") format("truetype"); font-weight: bold; font-display: swap; }
         body {
-            background: #000; margin: 0; height: 100dvh; width: 100vw;
+            background: #000; font-size: 14px; margin: 0; height: 100dvh; width: 100vw;
             display: flex; flex-direction: row; justify-content: center; align-items: center;
             padding: 2vh 2vw; gap: 2vw;
-            font-family: 'Courier New', Courier, monospace;
-            color: #e0e0e0; text-shadow: 0 0 2px rgba(255,255,255,0.4); overflow: hidden;
+            font-family: 'JetBrains Mono', monospace;
+            color: #e0e0e0; text-shadow: 0 0 2px color-mix(in srgb, currentColor 40%, transparent); overflow: hidden;
         }
+        /* Every glow takes the colour of what it lights. Text glows use
+           currentColor, so a green log line glows green and a red warning red.
+           The mix is resolved per element, so inherited glows follow too. */
 
         h1, h2, h3 {
-            text-shadow: 0 0 8px rgba(255,255,255,0.8); font-weight: normal;
+            text-shadow: 0 0 8px color-mix(in srgb, currentColor 80%, transparent); font-weight: normal;
             text-transform: uppercase; margin-top: 0; letter-spacing: 1px;
         }
 
@@ -138,6 +147,276 @@
         #main-content { display: none; flex-direction: column; flex: 1; }
 
         /* =========================================
+           MAIN PANEL TABS — AGENTS / WIRED (v2.0)
+           ========================================= */
+        /* The monitor clips its contents, so the tabs hang off this wrapper
+           instead: the mirror of the side panel's strip on its right edge. */
+        #monitor-wrap {
+            position: relative; height: 100%; max-width: 70vw;
+            flex-shrink: 0; display: flex;
+        }
+
+        .main-tabs {
+            position: absolute; right: calc(100% + 2px);
+            top: 12px; display: flex; flex-direction: column;
+            align-items: flex-end; gap: 4px; z-index: 5;
+        }
+        /* rotate(180deg) so the text reads bottom to top, facing the panel */
+        .main-tab {
+            writing-mode: vertical-rl; transform: rotate(180deg); text-orientation: mixed;
+            background: #0a0a0a; border: 1px solid #333; border-left: none;
+            color: #444; font-family: 'JetBrains Mono', monospace;
+            font-size: 0.65em; letter-spacing: 2px; text-transform: uppercase;
+            cursor: pointer; padding: 10px 6px; transition: all 0.2s;
+            border-radius: 0 4px 4px 0; user-select: none;
+        }
+        .main-tab:hover { color: #888; border-color: #555; }
+        .main-tab.active {
+            color: #a3ffaa;
+            text-shadow: 0 0 5px rgba(163,255,170,0.5);
+            border-color: #444;
+        }
+
+        /* WIRED covers the whole screen and leaves AGENTS underneath as it was:
+           grid, config or an open chat all come back on switching to AGENTS. */
+        #wired-content {
+            display: none; position: absolute; inset: 1vw; z-index: 6;
+            background: #050505; border-radius: 8px; padding: 20px 30px;
+            flex-direction: column; gap: 20px; overflow-y: auto; overflow-x: hidden;
+            scrollbar-width: thin; scrollbar-color: #555 #000;   /* same as #screen (AGENTS) */
+        }
+        #wired-content::-webkit-scrollbar { display: none; }
+        #wired-content::-webkit-scrollbar-track { display: none; }
+        #wired-content::-webkit-scrollbar-thumb { display: none; }
+        #wired-content.open { display: flex; }
+        /* Section heading over the user cards: title left, link status right */
+        .wired-section-head {
+            flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 6px 20px;
+            justify-content: space-between; align-items: baseline;
+        }
+        .wired-section-head .wired-title { font-size: 1.3em; }
+
+        /* Page indicator:  < 1 2 3 4 ... 8 >  (wired/users.js builds it) */
+        .wired-pager { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+        .wired-page {
+            background: none; border: 1px solid transparent; border-radius: 4px;
+            color: #666; font-family: 'JetBrains Mono', monospace; font-size: 0.85em;
+            padding: 3px 7px; cursor: pointer; transition: color 0.2s, border-color 0.2s;
+        }
+        .wired-page:hover:not(:disabled), .wired-page:focus-visible { color: #ccc; border-color: #444; outline: none; }
+        .wired-page.current {
+            color: #a3ffaa; border-color: #444; cursor: default;
+            text-shadow: 0 0 5px rgba(163,255,170,0.5);
+        }
+        .wired-page:disabled { color: #2a2a2a; cursor: default; }
+        .wired-page-gap { color: #555; padding: 0 4px; font-size: 0.85em; }
+
+        /* Other users. The agent card's layout in the WIRED's rounded frame.
+           Its own class, not .card: boot.js walks every .card as an agent. */
+        /* As many cards per row as fit at 180px or more each. Sized for six on a
+           1920px (1080p) desktop; fewer as the window narrows, and never fewer
+           than two: on phones the 180px gives way to half the row. The grid
+           outranks .grid's fixed columns by doubling the class. */
+        .grid.wired-grid {
+            margin-top: 0; flex-shrink: 0; gap: 12px;
+            grid-template-columns: repeat(auto-fill, minmax(min(180px, calc(50% - 6px)), 1fr));
+        }
+        .wired-card {
+            border: 1px solid #333; border-radius: 10px; padding: 10px;
+            background: #0a0a0a; box-shadow: inset 0 0 12px #000;
+            display: flex; flex-direction: column; gap: 8px; min-width: 0;
+            transition: border-color 0.3s, box-shadow 0.3s;
+        }
+        .wired-card:hover { border-color: #666; box-shadow: inset 0 0 12px #000, 0 0 10px rgba(102,102,102,0.35); }
+        .wired-card h3 {
+            margin: 0; color: #888; font-size: 0.9em;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        /* Portrait, for a standing avatar: this is what makes the card tall */
+        .wired-card-avatar {
+            aspect-ratio: 3 / 4; border-radius: 6px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .wired-card .wired-avatar-empty { font-size: 0.65em; letter-spacing: 1px; }
+        /* Other operators' avatars stay locked until you register your own */
+        .wired-lock {
+            width: 30%; max-width: 40px; height: auto; color: #444;
+            fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+        }
+        .wired-card .data-row { font-size: 0.7em; padding: 3px 0; gap: 4px; border-bottom: none; }
+        /* Long values (PARTIALLY FUNCTIONAL) end in … rather than push out of the card */
+        .wired-card .data-row span:last-child {
+            color: #fff; white-space: nowrap; min-width: 0;
+            overflow: hidden; text-overflow: ellipsis;
+        }
+        .wired-card .data-row span:first-child { flex-shrink: 0; }
+        /* A real avatar fills the portrait frame, toned down like the agent cards */
+        .wired-card-avatar img {
+            width: 100%; height: 100%; aspect-ratio: auto; object-fit: cover;
+        }
+        .wired-card:hover .wired-card-avatar img { filter: grayscale(0%) contrast(1.1) brightness(1); }
+        .wired-card .btn {
+            margin-top: 0; padding: 6px 4px; color: #555; border-color: #333;
+            font-size: 0.7em; letter-spacing: 0;
+        }
+        .wired-title { margin: 0; color: #a3ffaa; text-shadow: 0 0 8px rgba(163,255,170,0.6); }
+
+        /* Update banner: where the ASCII header sits on AGENTS. A ticker that only
+           moves when the text is too long to fit (wired/banner.js decides). */
+        .wired-banner {
+            flex-shrink: 0; display: flex; align-items: center; gap: 14px;
+            border: 1px solid #333; border-radius: 12px; background: #0a0a0a;
+            padding: 12px 16px; box-shadow: inset 0 0 20px #000;
+            text-transform: uppercase; letter-spacing: 1px; font-size: 0.85em;
+            cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s;
+        }
+        .wired-banner:hover, .wired-banner:focus-visible {
+            outline: none; border-color: #666;
+            box-shadow: inset 0 0 20px #000, 0 0 10px rgba(102,102,102,0.35);
+        }
+        .wired-banner-label {
+            flex-shrink: 0; color: #a3ffaa; text-shadow: 0 0 5px rgba(163,255,170,0.5);
+            padding-right: 14px; border-right: 1px dashed #444;
+        }
+        .wired-banner-window {
+            flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
+            /* fade the ends so text slides in and out rather than being cut */
+            mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+        }
+        .wired-banner-track {
+            display: inline-flex; margin: 0; padding: 0; list-style: none;
+        }
+        .wired-banner-track li { color: #ccc; padding-right: 3em; }
+        .wired-banner-track li::before { content: '> '; color: #555; }
+        .wired-banner-window.scrolling .wired-banner-track {
+            animation: wired-ticker var(--ticker-duration, 20s) linear infinite;
+        }
+        /* Held (pointed at or focused): back to the beginning, unfaded on the left */
+        .wired-banner-window.scrolling.held .wired-banner-track { animation: none; }
+        .wired-banner-window.held {
+            mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+        }
+        @keyframes wired-ticker { to { transform: translateX(-50%); } }
+        /* No motion: the operator scrolls it by hand instead */
+        @media (prefers-reduced-motion: reduce) {
+            .wired-banner-window { overflow-x: auto; scrollbar-width: none; mask-image: none; }
+            .wired-banner-window.scrolling .wired-banner-track { animation: none; }
+        }
+
+        /* User header: the operator's own avatar and its status, under the banner.
+           Same frame and data rows as the agent cards, side by side. */
+        .wired-user {
+            flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 20px; align-items: stretch;
+        }
+        .wired-avatar {
+            width: 150px; aspect-ratio: 1 / 1; flex-shrink: 0;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: 12px;
+        }
+        .wired-avatar-empty {
+            color: #444; font-size: 0.75em; letter-spacing: 2px; text-transform: uppercase;
+            text-align: center; line-height: 1.6;
+        }
+        .wired-user-details {
+            flex: 1; min-width: 200px; display: flex; flex-direction: column; justify-content: center;
+        }
+        /* Name, with the Register / Edit button at the top right. When the two
+           do not fit on one row (phones), the button wraps up onto a row of its
+           own above the name rather than cutting the name short. */
+        .wired-user-head { display: flex; flex-wrap: wrap-reverse; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+        .wired-user-head h3 { margin: 0; flex-shrink: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .wired-user-head .wired-user-action {   /* beats the general .btn rule further down */
+            width: auto; margin: 0 0 0 auto; flex-shrink: 0; padding: 5px 12px;
+            font-size: 0.75em; letter-spacing: 1px; border-radius: 8px;
+            /* outlined like the avatar frame beside it, not like the AGENTS buttons */
+            border: 1px solid #333; background: #111; color: #ccc;
+            /* background too: left out, it jumps to white while the text is still
+               light, and the button blinks blank for a moment */
+            transition: background-color 0.2s, border-color 0.2s, box-shadow 0.2s, color 0.2s;
+        }
+        /* Lights up white like [ EVALUATE ] and the other buttons (.btn:hover) */
+        .wired-user-head .wired-user-action:hover, .wired-user-head .wired-user-action:focus-visible {
+            outline: none; background: #fff; color: #000; text-shadow: none;
+            border-color: #fff; box-shadow: 0 0 12px rgba(255,255,255,0.9);
+        }
+        .wired-user-details .data-row span:last-child { color: #fff; }
+        /* Nothing filled in yet (-- placeholders) stays grey; real values are white */
+        .wired-card .data-row span.empty, .wired-user-details .data-row span.empty { color: #666; }
+        .wired-divider { margin: 0; flex-shrink: 0; }
+        /* Names in bold, on the agent cards, the WIRED cards and the user header */
+        .card-header h3, .wired-card h3, #wired-user-name { font-weight: bold; }
+        /* The site's ring (the favicon redrawn as an SVG, without its black tile)
+           marks each name, in place of a #: JetBrains Mono only has a slanted one */
+        .card-header h3::before, .wired-card h3::before, #wired-user-name::before {
+            content: ""; display: inline-block; width: 1.25em; height: 1.25em;
+            /* centred on the middle of the capitals: their height is 0.73em, so the
+               ring's centre goes 0.365em above the baseline (-0.26em + half of 1.25em).
+               It stays inside the line (ascent 1.02em, descent 0.3em), so the name's
+               line height does not change */
+            margin-right: 0.4em; vertical-align: -0.26em;
+            background: url("media/name-marker.svg") center / contain no-repeat;
+        }
+
+        /* Toast: a notice that rises from the bottom of the WIRED screen */
+        .wired-toast {
+            position: absolute; left: 50%; bottom: calc(1vw + 18px); z-index: 9;
+            width: max-content; max-width: min(460px, calc(100% - 2vw - 40px));
+            display: flex; flex-direction: column; gap: 4px; text-align: center;
+            background: #0a0a0a; border: 1px solid #555; border-radius: 10px; padding: 10px 18px;
+            box-shadow: 0 0 24px rgba(0,0,0,0.9), 0 0 10px rgba(85,85,85,0.35);
+            opacity: 0; visibility: hidden; transform: translate(-50%, 10px);
+            transition: opacity 0.25s, transform 0.25s, visibility 0s 0.25s; pointer-events: none;
+        }
+        .wired-toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity 0.25s, transform 0.25s; }
+        .wired-toast-title { color: #a3ffaa; font-size: 0.8em; letter-spacing: 2px; }
+        .wired-toast-body  { color: #ccc; font-size: 0.75em; }
+        /* Spaces kept as typed, so letters don't shift while the text changes */
+        .wired-toast-title, .wired-toast-body { white-space: pre-wrap; }
+        /* The toast's text for screen readers: the visible lines scramble while decoding */
+        .wired-toast-sr {
+            position: absolute; width: 1px; height: 1px; overflow: hidden;
+            clip-path: inset(50%); white-space: nowrap;
+        }
+        /* Pressing the same button again while its toast is up: a hop and a brief
+           glow, in the title's green, so the repeat press visibly lands */
+        .wired-toast.nudge { animation: wired-toast-hop 0.35s ease-out, wired-toast-glow 0.9s ease-out; }
+        @keyframes wired-toast-hop {
+            0%, 100% { translate: 0 0; }
+            40%      { translate: 0 -5px; }
+        }
+        /* Only the peak is set: the start and end are the toast's own border and
+           shadow, so it eases out of and back into them with no jump. The peak
+           keeps the same two shadows (dark drop, then glow) so they blend. */
+        @keyframes wired-toast-glow {
+            25% { border-color: #7fbf86; box-shadow: 0 0 24px rgba(0,0,0,0.9), 0 0 12px rgba(163,255,170,0.25); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .wired-toast { transform: translate(-50%, 0); }
+            .wired-toast.nudge { animation: wired-toast-glow 0.9s ease-out; }   /* glow, no hop */
+        }
+
+        /* Every update in full, centred over the WIRED screen */
+        .wired-popup-overlay {
+            position: absolute; inset: 1vw; z-index: 8; border-radius: 8px;
+            background: rgba(0,0,0,0.7);
+            display: flex; align-items: center; justify-content: center; padding: 20px;
+        }
+        .wired-popup-overlay[hidden] { display: none; }
+        .wired-popup {
+            width: min(560px, 100%); max-height: 100%; display: flex; flex-direction: column;
+            background: #0a0a0a; border: 1px solid #555; border-radius: 12px;
+            padding: 16px 20px; box-shadow: 0 0 30px rgba(0,0,0,0.9), 0 0 12px rgba(85,85,85,0.35);
+        }
+        .wired-popup-list {
+            margin: 0; padding: 0; list-style: none; overflow-y: auto; scrollbar-width: thin;
+            scrollbar-color: #555 #000; display: flex; flex-direction: column; gap: 12px;
+            font-size: 0.9em; line-height: 1.5; color: #ccc;
+            text-transform: uppercase; letter-spacing: 1px;
+        }
+        .wired-popup-list li { padding-left: 1.4em; text-indent: -1.4em; }
+        .wired-popup-list li::before { content: '> '; color: #555; }
+
+        /* =========================================
            SIDE TERMINAL — tabbed panel
            ========================================= */
         #side-terminal {
@@ -161,12 +440,22 @@
         .panel-tab {
             writing-mode: vertical-rl; text-orientation: mixed;
             background: #0a0a0a; border: 1px solid #333; border-left: none;
-            color: #444; font-family: 'Courier New', Courier, monospace;
+            color: #444; font-family: 'JetBrains Mono', monospace;
             font-size: 0.65em; letter-spacing: 2px; text-transform: uppercase;
             cursor: pointer; padding: 10px 6px; transition: all 0.2s;
             border-radius: 0 4px 4px 0; user-select: none;
         }
         .panel-tab:hover { color: #888; border-color: #555; }
+        /* Each page has its own side tabs beside LOGS: TAPE and VIEW on AGENTS,
+           AVATAR and EVALUATION on WIRED */
+        body.on-wired .panel-tab[data-panel="tape"], body.on-wired .panel-tab[data-panel="model"],
+        body.on-wired #tape-tab, body.on-wired #model-tab,
+        body:not(.on-wired) .wired-only { display: none; }
+        /* Placeholder panels until there's something to show */
+        .side-placeholder {
+            flex: 1; display: flex; align-items: center; justify-content: center;
+            color: #444; font-size: 0.75em; letter-spacing: 2px; text-align: center; line-height: 1.6;
+        }
         .panel-tab.active {
             color: #a3ffaa;
             text-shadow: 0 0 5px rgba(163,255,170,0.5);
@@ -225,9 +514,17 @@
            overflow — enough for `auto` to render a full scrollbar. It only showed
            up at viewport sizes where 1.2vmin happened to round badly, which read
            as a random aspect-ratio bug. The 1px is invisible when clipped. */
+        /* The header: PRXJECTDIVE as a neon outline. It is an SVG rather than text
+           because box-drawing characters line up differently in each browser
+           (Firefox broke the strokes apart). Traced from a letter grid by a
+           generator script, with rounded corners where box-drawing ones would be.
+           Same footprint as the text version: 117 x 8 cells of a 0.6em x 1.32em
+           character at min(1.3vmin, header width / 71.2). */
         .ascii-art {
-            font-size: 1.2vmin; line-height: 1.1; white-space: pre; text-align: center;
-            overflow: hidden; font-weight: bold; text-shadow: 0 0 5px rgba(255,255,255,0.8);
+            display: block; width: min(91.26vmin, 100%); height: auto; margin: 1em auto;
+            color: #e0e0e0; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linecap: round;
+            filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 80%, transparent));
+            overflow: visible;
         }
 
         .subtitle { text-align: center; color: #aaa; margin-bottom: 30px; font-size: 0.9em; }
@@ -237,7 +534,7 @@
             display: inline-block; padding: 10px 15px; border: 1px solid #888;
             color: #fff; text-decoration: none; text-transform: uppercase; font-weight: bold;
             cursor: pointer; background: transparent; transition: all 0.2s; text-align: center;
-            width: 100%; margin-top: auto; font-family: 'Courier New', Courier, monospace; font-size: 1em;
+            width: 100%; margin-top: auto; font-family: 'JetBrains Mono', monospace; font-size: 1em;
         }
         .btn:hover {
             background: #fff; color: #000; box-shadow: 0 0 12px rgba(255,255,255,0.9);
@@ -257,7 +554,7 @@
         .pulse { animation: pulse 2s infinite; }
         @keyframes pulse {
             0%   { opacity: 0.6; }
-            50%  { opacity: 1; text-shadow: 0 0 10px #fff; }
+            50%  { opacity: 1; text-shadow: 0 0 10px currentColor; }
             100% { opacity: 0.6; }
         }
 
@@ -336,7 +633,7 @@
             content: '×'; position: absolute; inset: -1px;
             display: flex; align-items: center; justify-content: center;
             color: #a3ffaa; font-size: 13px; line-height: 1;
-            font-family: 'Courier New', Courier, monospace;
+            font-family: 'JetBrains Mono', monospace;
         }
 
         /* FAILSAFE — sits opposite the config heading, grey until hovered */
@@ -407,7 +704,7 @@
         .chat-input-area { display: flex; gap: 10px; align-items: center; }
         #chat-input {
             flex: 1; background: rgba(0,0,0,0.8); border: 1px solid #555; color: #fff;
-            padding: 12px; font-family: 'Courier New', Courier, monospace; font-size: 1em; transition: border-color 0.3s;
+            padding: 12px; font-family: 'JetBrains Mono', monospace; font-size: 1em; transition: border-color 0.3s;
         }
         #chat-input:focus  { outline: none; border-color: #fff; box-shadow: 0 0 10px rgba(255,255,255,0.2); }
         #chat-input:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -483,10 +780,10 @@
         .tp-controls { display: flex; justify-content: center; gap: 6px; flex-shrink: 0; }
         .tp-btn {
             background: transparent; border: 1px solid #2a2a2a; color: #555;
-            font-family: 'Courier New', Courier, monospace; font-size: 0.8em;
+            font-family: 'JetBrains Mono', monospace; font-size: 0.8em;
             padding: 6px 10px; cursor: pointer; letter-spacing: 1px; transition: all 0.2s;
         }
-        .tp-btn:hover { border-color: #888; color: #aaa; box-shadow: 0 0 6px rgba(255,255,255,0.1); }
+        .tp-btn:hover { border-color: #888; color: #aaa; box-shadow: 0 0 6px rgba(136,136,136,0.3); }
         .tp-play.playing { color: #a3ffaa; border-color: #a3ffaa; box-shadow: 0 0 8px rgba(163,255,170,0.3); }
         .tp-btn.active   { color: #a3ffaa; border-color: #a3ffaa; box-shadow: 0 0 6px rgba(163,255,170,0.2); }
 
@@ -578,11 +875,11 @@
             z-index: 200; flex-direction: column; gap: 4px;
         }
 
-        #log-tab, #tape-tab, #model-tab {
+        #log-tab, #tape-tab, #model-tab, #avatar-tab, #evaluation-tab {
             background: #0a0a0a; border: 1px solid #333; border-right: none;
             padding: 8px 6px; cursor: pointer;
             writing-mode: vertical-rl; text-orientation: mixed;
-            font-family: 'Courier New', Courier, monospace; font-size: 0.7em;
+            font-family: 'JetBrains Mono', monospace; font-size: 0.7em;
             color: #72a87c; letter-spacing: 2px; text-transform: uppercase;
             text-shadow: 0 0 4px rgba(114,168,124,0.4);
             border-radius: 4px 0 0 4px; user-select: none;
@@ -606,7 +903,7 @@
 
         .drawer-close {
             background: none; border: none; color: #666;
-            font-family: 'Courier New', Courier, monospace; font-size: 1.2em;
+            font-family: 'JetBrains Mono', monospace; font-size: 1.2em;
             cursor: pointer; padding: 0; line-height: 1;
         }
         .drawer-close:hover { color: #aaa; }
@@ -639,13 +936,39 @@
            ========================================= */
         @media (max-width: 850px) {
             #mobile-tab-strip { display: flex; }
-            #log-drawer, #tape-drawer, #model-drawer { display: flex; }
+            #log-drawer, #tape-drawer, #model-drawer, #avatar-drawer, #evaluation-drawer { display: flex; }
             .drawer-overlay { display: block; opacity: 0; pointer-events: none; transition: opacity 0.25s ease; }
             .drawer-overlay.open { opacity: 1; pointer-events: all; }
 
             body          { padding: 0; overflow-y: auto; height: 100dvh; }
             #monitor      { width: 100%; max-width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; border: none; padding: 0; }
             #side-terminal { display: none; }
+            #monitor-wrap { width: 100%; max-width: 100%; }
+            /* A row hanging from the top edge, left-aligned, the same size as the
+               LOGS / TAPE / VIEW tabs on the right turned on their side */
+            .main-tabs    { position: fixed; top: 0; right: auto; left: 12px; z-index: 200;
+                            flex-direction: row; align-items: flex-start;
+                            /* part of the page, not the display: they scroll off with it
+                               (boot.js sets --page-scroll from the view being scrolled) */
+                            transform: translateY(calc(-1px * var(--page-scroll, 0))); }
+            .main-tab     { writing-mode: horizontal-tb; transform: none;
+                            font-size: 0.7em !important; padding: 6px 8px; color: #666;   /* !important: under the phone rule that sets every button to 16px */
+                            border: 1px solid #555; border-top: none; border-radius: 0 0 4px 4px; }
+            .main-tab.active { color: #a3ffaa; text-shadow: 0 0 8px rgba(163,255,170,0.8); }
+            /* Not inside a chat or System Configuration, where Back or the close
+               button leads out (WIRED keeps them, even over an open chat) */
+            body.agent-view:not(.on-wired) .main-tabs { display: none; }
+            #wired-content { inset: 0; border-radius: 0; padding: 15px 32px; }    /* clear of the tabs on both sides */
+            .wired-banner  { margin-top: 15px; padding: 10px 12px; gap: 10px; }
+            .wired-popup-overlay { inset: 0; border-radius: 0; padding: 36px 12px 15px; }    /* below the AGENTS / WIRED tabs */
+            .wired-avatar  { width: 100px; }
+            .wired-user    { gap: 14px; }
+            .wired-user-details { min-width: 170px; }
+            .wired-user-details h3 { font-size: 1em; }
+            .wired-page { font-size: 14px !important; padding: 4px 7px; }    /* under the phone rule that sets every button to 16px */
+            .wired-card .btn { font-size: 11px !important; }
+            .wired-user-head .wired-user-action { font-size: 12px !important; padding: 4px 8px; }   /* under the phone rule that sets every button to 16px */
+            .wired-banner-label { padding-right: 10px; }
             .ascii-art    { display: none; }
             .mobile-title { display: block; text-align: center; font-size: 24px; margin-top: 30px; margin-bottom: 15px; }
             #screen       { padding: 15px 12px; border-radius: 0; }
@@ -660,7 +983,7 @@
             .chat-status-area { padding-top: 0; }
 
             /* Brighter tabs on small screens */
-            #log-tab, #tape-tab, #model-tab { color: #a3ffaa; text-shadow: 0 0 8px rgba(163,255,170,0.8); border-color: #555; }
+            #log-tab, #tape-tab, #model-tab, #avatar-tab, #evaluation-tab { color: #a3ffaa; text-shadow: 0 0 8px rgba(163,255,170,0.8); border-color: #555; }
 
             /* Disable edge vignette on mobile */
             .crt-overlays::after { display: none; }
@@ -675,21 +998,22 @@
             .tp-artist, .tp-album { font-size: 0.8em; }
         }
 
-        /* The side tabs hang 25px outside their panel */
+        /* The side tabs and the AGENTS / WIRED tabs hang 25px outside their panels */
         @media (min-width: 851px) {
-            body { padding-right: max(2vw, 27px); }
+            body { padding-right: max(2vw, 27px); padding-left: max(2vw, 27px); }
         }
 
         /* Small phones: the comm module keeps its size and the title gives way, so
            push-to-talk never ends up off-screen or under the side tabs */
         @media (max-width: 399px) {
+            .wired-card .data-row { font-size: 0.6em; gap: 0; }     /* cards here are ~120px wide */
             .chat-status-area { min-width: 0; }
-            /* 6.6 and 238px: INTERFACING has to fit beside the module */
-            #chat-agent-title { font-size: min(24px, (100vw - 238px) / 6.6); }
+            /* 6.6 and 258px: INTERFACING has to fit beside the module */
+            #chat-agent-title { font-size: min(24px, (100vw - 258px) / 6.6); }
         }
         @media (max-width: 349px) {
             .chat-header-top  { gap: 10px; }
-            #chat-agent-title { font-size: min(18px, (100vw - 228px) / 6.6); }
+            #chat-agent-title { font-size: min(18px, (100vw - 248px) / 6.6); }
         }
         /* Too narrow for one row */
         @media (max-width: 319px) {
@@ -725,26 +1049,92 @@
             #btn-send-chat         { width: auto !important; margin-top: 0 !important; }
         }
         @media (max-height: 500px) and (max-width: 850px) {
-            #chat-interface        { padding-right: 24px; }     /* clear of the side tabs */
+            #chat-interface        { padding-right: 24px; padding-left: 24px; }     /* clear of the tabs on both sides */
         }
     </style>
 </head>
 <body>
 
+<div id="monitor-wrap">
+<div class="main-tabs" role="tablist" aria-label="Network">
+    <button class="main-tab active" data-net="agents" role="tab" aria-selected="true">AGENTS</button>
+    <button class="main-tab" data-net="wired" role="tab" aria-selected="false">WIRED</button>
+</div>
 <div id="monitor">
     <div class="crt-overlays"></div>
+    <!-- WIRED (v2.0): placeholder until the online side exists -->
+    <div id="wired-content" role="tabpanel">
+        <div class="wired-banner" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Updates. Open all updates">
+            <span class="wired-banner-label">UPDATES</span>
+            <div class="wired-banner-window">
+                <ul class="wired-banner-track">
+                    <li>V2.0 IN DEVELOPMENT // THE WIRED IS UNDER CONSTRUCTION</li>
+                    <li>THE AGENT DIRECTORY REMAINS ONLINE UNDER [ AGENTS ]</li>
+                    <li>STAND BY FOR TRANSMISSION</li>
+                </ul>
+            </div>
+        </div>
+        <div class="wired-user">
+            <div class="img-container wired-avatar">
+                <span class="wired-avatar-empty">NO<br>AVATAR</span>
+            </div>
+            <div class="wired-user-details">
+                <div class="wired-user-head">
+                    <h3 id="wired-user-name">UNREGISTERED</h3>
+                    <button type="button" id="wired-user-action" class="btn wired-user-action">REGISTER AVATAR</button>
+                </div>
+                <div class="data-row"><span>Persona:</span> <span>Not created</span></div>
+                <div class="data-row"><span>Status:</span> <span>Offline</span></div>
+                <div class="data-row"><span>Last Active:</span> <span class="empty">--/--/----</span></div>
+                <div class="data-row"><span>Tokens:</span> <span class="empty">--</span></div>
+            </div>
+        </div>
+        <hr class="wired-divider">
+        <div class="wired-section-head">
+            <h2 class="wired-title">&gt; THE WIRED</h2>
+            <nav class="wired-pager" id="wired-pager" aria-label="User pages"></nav>
+        </div>
+        <div class="grid wired-grid" id="wired-users"></div>
+        <!-- One other user's card. wired/users.js repeats it as placeholders. -->
+        <template id="wired-user-card">
+            <div class="wired-card">
+                <h3>------</h3>
+                <div class="img-container wired-card-avatar">
+                    <svg class="wired-lock" viewBox="0 0 24 24" role="img" aria-label="Locked">
+                        <path d="M7.5 10.5V7.5a4.5 4.5 0 0 1 9 0v3"/>
+                        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+                        <path d="M12 14.5v2.5"/>
+                    </svg>
+                </div>
+                <div class="card-body">
+                    <div class="data-row"><span>Persona:</span> <span class="empty">--</span></div>
+                    <div class="data-row"><span>Status:</span> <span class="empty">--</span></div>
+                    <div class="data-row"><span>Active:</span> <span class="empty">--/--/----</span></div>
+                    <div class="data-row"><span>Version:</span> <span class="empty">--</span></div>
+                    <div class="data-row"><span>Tags:</span> <span class="empty">--</span></div>
+                    <div class="data-row"><span>Evaluations:</span> <span class="empty">--</span></div>
+                </div>
+                <button type="button" class="btn wired-evaluate">[ EVALUATE ]</button>
+            </div>
+        </template>
+    </div>
+    <div class="wired-toast" id="wired-toast" role="status" aria-live="polite"></div>
+    <div class="wired-popup-overlay" id="wired-updates-popup" hidden>
+        <div class="wired-popup" role="dialog" aria-modal="true" aria-labelledby="wired-popup-title">
+            <div class="drawer-header">
+                <span id="wired-popup-title">UPDATES</span>
+                <button class="drawer-close wired-popup-close" aria-label="Close updates">✕</button>
+            </div>
+            <ul class="wired-popup-list"></ul>
+        </div>
+    </div>
     <div id="screen">
         <div id="screen-content">
             <!-- MAIN DIRECTORY -->
             <div id="main-content">
                 <div class="header" id="main-header">
                     <h1 class="mobile-title">PRXJECTDIVE</h1>
-                    <pre class="ascii-art">
- ____  ____  _  _    _   ____  ___  ____  ____  __  _  _  ____ 
-(  _ \(  _ \( \/ )  ( ) (  __)/ __)(_  _)(  _ \(  )/ )( \(  __)
- ) __/ )   / )  (  _( )  ) _)( (__   )(   )(_) ))( \ \/ / ) _) 
-(__)  (__\_)(_/\_)\___/ (____)\___) (__) (____/(__\ \__/ (____)
-                    </pre>
+                    <svg class="ascii-art" viewBox="0 0 702 105.6" aria-hidden="true" focusable="false"><path d="M3 13.2V9.6Q3 6.6 6 6.6H6M6 6.6H12M12 6.6H18M18 6.6H24M24 6.6H30M30 6.6H36M36 6.6H42M42 6.6H48M48 6.6H54M57 13.2V9.6Q57 6.6 54 6.6H54M69 13.2V9.6Q69 6.6 72 6.6H72M72 6.6H78M78 6.6H84M84 6.6H90M90 6.6H96M96 6.6H102M102 6.6H108M108 6.6H114M114 6.6H120M123 13.2V9.6Q123 6.6 120 6.6H120M135 13.2V9.6Q135 6.6 138 6.6H138M138 6.6H144M147 13.2V9.6Q147 6.6 144 6.6H144M183 13.2V9.6Q183 6.6 186 6.6H186M186 6.6H192M195 13.2V9.6Q195 6.6 192 6.6H192M249 13.2V9.6Q249 6.6 252 6.6H252M252 6.6H258M261 13.2V9.6Q261 6.6 258 6.6H258M267 13.2V9.6Q267 6.6 270 6.6H270M270 6.6H276M276 6.6H282M282 6.6H288M288 6.6H294M294 6.6H300M300 6.6H306M306 6.6H312M312 6.6H318M318 6.6H324M327 13.2V9.6Q327 6.6 324 6.6H324M339 13.2V9.6Q339 6.6 342 6.6H342M342 6.6H348M348 6.6H354M354 6.6H360M360 6.6H366M366 6.6H372M372 6.6H378M378 6.6H384M384 6.6H390M393 13.2V9.6Q393 6.6 390 6.6H390M399 13.2V9.6Q399 6.6 402 6.6H402M402 6.6H408M408 6.6H414M414 6.6H420M420 6.6H426M426 6.6H432M432 6.6H438M438 6.6H444M444 6.6H450M450 6.6H456M459 13.2V9.6Q459 6.6 456 6.6H456M465 13.2V9.6Q465 6.6 468 6.6H468M468 6.6H474M474 6.6H480M480 6.6H486M486 6.6H492M492 6.6H498M498 6.6H504M504 6.6H510M510 6.6H516M519 13.2V9.6Q519 6.6 516 6.6H516M531 13.2V9.6Q531 6.6 534 6.6H534M534 6.6H540M540 6.6H546M546 6.6H552M552 6.6H558M558 6.6H564M567 13.2V9.6Q567 6.6 564 6.6H564M573 13.2V9.6Q573 6.6 576 6.6H576M576 6.6H582M585 13.2V9.6Q585 6.6 582 6.6H582M621 13.2V9.6Q621 6.6 624 6.6H624M624 6.6H630M633 13.2V9.6Q633 6.6 630 6.6H630M639 13.2V9.6Q639 6.6 642 6.6H642M642 6.6H648M648 6.6H654M654 6.6H660M660 6.6H666M666 6.6H672M672 6.6H678M678 6.6H684M684 6.6H690M690 6.6H696M699 13.2V9.6Q699 6.6 696 6.6H696M3 13.2V26.4M15 26.4V22.8Q15 19.8 18 19.8H18M18 19.8H24M24 19.8H30M30 19.8H36M36 19.8H42M42 19.8H48M51 26.4V22.8Q51 19.8 48 19.8H48M57 13.2V16.8Q57 19.8 60 19.8H60M63 26.4V22.8Q63 19.8 60 19.8H60M69 13.2V26.4M81 26.4V22.8Q81 19.8 84 19.8H84M84 19.8H90M90 19.8H96M96 19.8H102M102 19.8H108M108 19.8H114M117 26.4V22.8Q117 19.8 114 19.8H114M123 13.2V16.8Q123 19.8 126 19.8H126M129 26.4V22.8Q129 19.8 126 19.8H126M135 13.2V16.8Q135 19.8 138 19.8H138M141 26.4V22.8Q141 19.8 138 19.8H138M147 13.2V16.8Q147 19.8 150 19.8H150M153 26.4V22.8Q153 19.8 150 19.8H150M177 26.4V22.8Q177 19.8 180 19.8H180M183 13.2V16.8Q183 19.8 180 19.8H180M189 26.4V22.8Q189 19.8 192 19.8H192M195 13.2V16.8Q195 19.8 192 19.8H192M249 13.2V26.4M261 13.2V26.4M267 13.2V26.4M279 26.4V22.8Q279 19.8 282 19.8H282M282 19.8H288M288 19.8H294M294 19.8H300M300 19.8H306M306 19.8H312M312 19.8H318M318 19.8H324M327 13.2V16.8Q327 19.8 324 19.8H324M333 26.4V22.8Q333 19.8 336 19.8H336M339 13.2V16.8Q339 19.8 336 19.8H336M345 26.4V22.8Q345 19.8 348 19.8H348M348 19.8H354M354 19.8H360M360 19.8H366M366 19.8H372M372 19.8H378M378 19.8H384M384 19.8H390M393 13.2V16.8Q393 19.8 390 19.8H390M399 13.2V16.8Q399 19.8 402 19.8H402M402 19.8H408M408 19.8H414M414 19.8H420M423 26.4V22.8Q423 19.8 420 19.8H420M435 26.4V22.8Q435 19.8 438 19.8H438M438 19.8H444M444 19.8H450M450 19.8H456M459 13.2V16.8Q459 19.8 456 19.8H456M465 13.2V26.4M477 26.4V22.8Q477 19.8 480 19.8H480M480 19.8H486M486 19.8H492M492 19.8H498M498 19.8H504M504 19.8H510M513 26.4V22.8Q513 19.8 510 19.8H510M519 13.2V16.8Q519 19.8 522 19.8H522M525 26.4V22.8Q525 19.8 522 19.8H522M531 13.2V16.8Q531 19.8 534 19.8H534M534 19.8H540M543 26.4V22.8Q543 19.8 540 19.8H540M555 26.4V22.8Q555 19.8 558 19.8H558M558 19.8H564M567 13.2V16.8Q567 19.8 564 19.8H564M573 13.2V26.4M585 13.2V26.4M621 13.2V26.4M633 13.2V26.4M639 13.2V26.4M651 26.4V22.8Q651 19.8 654 19.8H654M654 19.8H660M660 19.8H666M666 19.8H672M672 19.8H678M678 19.8H684M684 19.8H690M690 19.8H696M699 13.2V16.8Q699 19.8 696 19.8H696M3 26.4V39.6M15 26.4V39.6M51 26.4V39.6M63 26.4V39.6M69 26.4V39.6M81 26.4V39.6M117 26.4V39.6M129 26.4V39.6M141 26.4V30Q141 33 144 33H144M147 39.6V36Q147 33 144 33H144M153 26.4V30Q153 33 156 33H156M159 39.6V36Q159 33 156 33H156M171 39.6V36Q171 33 174 33H174M177 26.4V30Q177 33 174 33H174M183 39.6V36Q183 33 186 33H186M189 26.4V30Q189 33 186 33H186M249 26.4V39.6M261 26.4V39.6M267 26.4V39.6M279 26.4V39.6M333 26.4V39.6M345 26.4V39.6M423 26.4V39.6M435 26.4V39.6M465 26.4V39.6M477 26.4V39.6M513 26.4V39.6M525 26.4V39.6M543 26.4V39.6M555 26.4V39.6M573 26.4V39.6M585 26.4V39.6M621 26.4V39.6M633 26.4V39.6M639 26.4V39.6M651 26.4V39.6M3 39.6V52.8M15 39.6V43.2Q15 46.2 18 46.2H18M18 46.2H24M24 46.2H30M30 46.2H36M36 46.2H42M42 46.2H48M51 39.6V43.2Q51 46.2 48 46.2H48M57 52.8V49.2Q57 46.2 60 46.2H60M63 39.6V43.2Q63 46.2 60 46.2H60M69 39.6V52.8M81 39.6V43.2Q81 46.2 84 46.2H84M84 46.2H90M90 46.2H96M96 46.2H102M102 46.2H108M108 46.2H114M117 39.6V43.2Q117 46.2 114 46.2H114M123 52.8V49.2Q123 46.2 126 46.2H126M129 39.6V43.2Q129 46.2 126 46.2H126M147 39.6V43.2Q147 46.2 150 46.2H150M153 52.8V49.2Q153 46.2 150 46.2H150M159 39.6V43.2Q159 46.2 162 46.2H162M162 46.2H168M171 39.6V43.2Q171 46.2 168 46.2H168M177 52.8V49.2Q177 46.2 180 46.2H180M183 39.6V43.2Q183 46.2 180 46.2H180M249 39.6V52.8M261 39.6V52.8M267 39.6V52.8M279 39.6V43.2Q279 46.2 282 46.2H282M282 46.2H288M288 46.2H294M294 46.2H300M300 46.2H306M306 46.2H312M315 52.8V49.2Q315 46.2 312 46.2H312M333 39.6V52.8M345 39.6V52.8M423 39.6V52.8M435 39.6V52.8M465 39.6V52.8M477 39.6V52.8M513 39.6V52.8M525 39.6V52.8M543 39.6V52.8M555 39.6V52.8M573 39.6V43.2Q573 46.2 576 46.2H576M579 52.8V49.2Q579 46.2 576 46.2H576M585 39.6V43.2Q585 46.2 588 46.2H588M591 52.8V49.2Q591 46.2 588 46.2H588M615 52.8V49.2Q615 46.2 618 46.2H618M621 39.6V43.2Q621 46.2 618 46.2H618M627 52.8V49.2Q627 46.2 630 46.2H630M633 39.6V43.2Q633 46.2 630 46.2H630M639 39.6V52.8M651 39.6V43.2Q651 46.2 654 46.2H654M654 46.2H660M660 46.2H666M666 46.2H672M672 46.2H678M678 46.2H684M687 52.8V49.2Q687 46.2 684 46.2H684M3 52.8V66M15 66V62.4Q15 59.4 18 59.4H18M18 59.4H24M24 59.4H30M30 59.4H36M36 59.4H42M42 59.4H48M48 59.4H54M57 52.8V56.4Q57 59.4 54 59.4H54M69 52.8V66M81 66V62.4Q81 59.4 84 59.4H84M84 59.4H90M90 59.4H96M96 59.4H102M105 66V62.4Q105 59.4 102 59.4H102M117 66V62.4Q117 59.4 120 59.4H120M123 52.8V56.4Q123 59.4 120 59.4H120M147 66V62.4Q147 59.4 150 59.4H150M153 52.8V56.4Q153 59.4 150 59.4H150M159 66V62.4Q159 59.4 162 59.4H162M162 59.4H168M171 66V62.4Q171 59.4 168 59.4H168M177 52.8V56.4Q177 59.4 180 59.4H180M183 66V62.4Q183 59.4 180 59.4H180M201 66V62.4Q201 59.4 204 59.4H204M204 59.4H210M213 66V62.4Q213 59.4 210 59.4H210M249 52.8V66M261 52.8V66M267 52.8V66M279 66V62.4Q279 59.4 282 59.4H282M282 59.4H288M288 59.4H294M294 59.4H300M300 59.4H306M306 59.4H312M315 52.8V56.4Q315 59.4 312 59.4H312M333 52.8V66M345 52.8V66M423 52.8V66M435 52.8V66M465 52.8V66M477 52.8V66M513 52.8V66M525 52.8V66M543 52.8V66M555 52.8V66M579 52.8V56.4Q579 59.4 582 59.4H582M585 66V62.4Q585 59.4 582 59.4H582M591 52.8V56.4Q591 59.4 594 59.4H594M597 66V62.4Q597 59.4 594 59.4H594M609 66V62.4Q609 59.4 612 59.4H612M615 52.8V56.4Q615 59.4 612 59.4H612M621 66V62.4Q621 59.4 624 59.4H624M627 52.8V56.4Q627 59.4 624 59.4H624M639 52.8V66M651 66V62.4Q651 59.4 654 59.4H654M654 59.4H660M660 59.4H666M666 59.4H672M672 59.4H678M678 59.4H684M687 52.8V56.4Q687 59.4 684 59.4H684M3 66V79.2M15 66V79.2M69 66V79.2M81 66V79.2M105 66V69.6Q105 72.6 108 72.6H108M111 79.2V75.6Q111 72.6 108 72.6H108M117 66V69.6Q117 72.6 120 72.6H120M123 79.2V75.6Q123 72.6 120 72.6H120M141 79.2V75.6Q141 72.6 144 72.6H144M147 66V69.6Q147 72.6 144 72.6H144M153 79.2V75.6Q153 72.6 156 72.6H156M159 66V69.6Q159 72.6 156 72.6H156M171 66V69.6Q171 72.6 174 72.6H174M177 79.2V75.6Q177 72.6 174 72.6H174M183 66V69.6Q183 72.6 186 72.6H186M189 79.2V75.6Q189 72.6 186 72.6H186M201 66V79.2M213 66V79.2M249 66V79.2M261 66V79.2M267 66V79.2M279 66V79.2M333 66V79.2M345 66V79.2M423 66V79.2M435 66V79.2M465 66V79.2M477 66V79.2M513 66V79.2M525 66V79.2M543 66V79.2M555 66V79.2M585 66V69.6Q585 72.6 588 72.6H588M591 79.2V75.6Q591 72.6 588 72.6H588M597 66V69.6Q597 72.6 600 72.6H600M600 72.6H606M609 66V69.6Q609 72.6 606 72.6H606M615 79.2V75.6Q615 72.6 618 72.6H618M621 66V69.6Q621 72.6 618 72.6H618M639 66V79.2M651 66V79.2M3 79.2V92.4M15 79.2V92.4M69 79.2V92.4M81 79.2V92.4M111 79.2V82.8Q111 85.8 114 85.8H114M117 92.4V88.8Q117 85.8 114 85.8H114M123 79.2V82.8Q123 85.8 126 85.8H126M129 92.4V88.8Q129 85.8 126 85.8H126M135 92.4V88.8Q135 85.8 138 85.8H138M141 79.2V82.8Q141 85.8 138 85.8H138M147 92.4V88.8Q147 85.8 150 85.8H150M153 79.2V82.8Q153 85.8 150 85.8H150M177 79.2V82.8Q177 85.8 180 85.8H180M183 92.4V88.8Q183 85.8 180 85.8H180M189 79.2V82.8Q189 85.8 192 85.8H192M195 92.4V88.8Q195 85.8 192 85.8H192M201 79.2V82.8Q201 85.8 204 85.8H204M207 92.4V88.8Q207 85.8 204 85.8H204M213 79.2V82.8Q213 85.8 216 85.8H216M216 85.8H222M222 85.8H228M228 85.8H234M234 85.8H240M240 85.8H246M249 79.2V82.8Q249 85.8 246 85.8H246M255 92.4V88.8Q255 85.8 258 85.8H258M261 79.2V82.8Q261 85.8 258 85.8H258M267 79.2V92.4M279 79.2V82.8Q279 85.8 282 85.8H282M282 85.8H288M288 85.8H294M294 85.8H300M300 85.8H306M306 85.8H312M312 85.8H318M318 85.8H324M327 92.4V88.8Q327 85.8 324 85.8H324M333 79.2V82.8Q333 85.8 336 85.8H336M339 92.4V88.8Q339 85.8 336 85.8H336M345 79.2V82.8Q345 85.8 348 85.8H348M348 85.8H354M354 85.8H360M360 85.8H366M366 85.8H372M372 85.8H378M378 85.8H384M384 85.8H390M393 92.4V88.8Q393 85.8 390 85.8H390M423 79.2V92.4M435 79.2V92.4M465 79.2V92.4M477 79.2V82.8Q477 85.8 480 85.8H480M480 85.8H486M486 85.8H492M492 85.8H498M498 85.8H504M504 85.8H510M513 79.2V82.8Q513 85.8 510 85.8H510M519 92.4V88.8Q519 85.8 522 85.8H522M525 79.2V82.8Q525 85.8 522 85.8H522M531 92.4V88.8Q531 85.8 534 85.8H534M534 85.8H540M543 79.2V82.8Q543 85.8 540 85.8H540M555 79.2V82.8Q555 85.8 558 85.8H558M558 85.8H564M567 92.4V88.8Q567 85.8 564 85.8H564M591 79.2V82.8Q591 85.8 594 85.8H594M597 92.4V88.8Q597 85.8 594 85.8H594M609 92.4V88.8Q609 85.8 612 85.8H612M615 79.2V82.8Q615 85.8 612 85.8H612M639 79.2V92.4M651 79.2V82.8Q651 85.8 654 85.8H654M654 85.8H660M660 85.8H666M666 85.8H672M672 85.8H678M678 85.8H684M684 85.8H690M690 85.8H696M699 92.4V88.8Q699 85.8 696 85.8H696M3 92.4V96Q3 99 6 99H6M6 99H12M15 92.4V96Q15 99 12 99H12M69 92.4V96Q69 99 72 99H72M72 99H78M81 92.4V96Q81 99 78 99H78M117 92.4V96Q117 99 120 99H120M120 99H126M129 92.4V96Q129 99 126 99H126M135 92.4V96Q135 99 138 99H138M138 99H144M147 92.4V96Q147 99 144 99H144M183 92.4V96Q183 99 186 99H186M186 99H192M195 92.4V96Q195 99 192 99H192M207 92.4V96Q207 99 210 99H210M210 99H216M216 99H222M222 99H228M228 99H234M234 99H240M240 99H246M246 99H252M255 92.4V96Q255 99 252 99H252M267 92.4V96Q267 99 270 99H270M270 99H276M276 99H282M282 99H288M288 99H294M294 99H300M300 99H306M306 99H312M312 99H318M318 99H324M327 92.4V96Q327 99 324 99H324M339 92.4V96Q339 99 342 99H342M342 99H348M348 99H354M354 99H360M360 99H366M366 99H372M372 99H378M378 99H384M384 99H390M393 92.4V96Q393 99 390 99H390M423 92.4V96Q423 99 426 99H426M426 99H432M435 92.4V96Q435 99 432 99H432M465 92.4V96Q465 99 468 99H468M468 99H474M474 99H480M480 99H486M486 99H492M492 99H498M498 99H504M504 99H510M510 99H516M519 92.4V96Q519 99 516 99H516M531 92.4V96Q531 99 534 99H534M534 99H540M540 99H546M546 99H552M552 99H558M558 99H564M567 92.4V96Q567 99 564 99H564M597 92.4V96Q597 99 600 99H600M600 99H606M609 92.4V96Q609 99 606 99H606M639 92.4V96Q639 99 642 99H642M642 99H648M648 99H654M654 99H660M660 99H666M666 99H672M672 99H678M678 99H684M684 99H690M690 99H696M699 92.4V96Q699 99 696 99H696"/></svg>
                     <p class="subtitle">SYSTEM TERMINAL // DIRECTORY: AGENTS</p>
                     <button id="btn-open-config" class="btn" style="width: auto; margin: 0 auto; display: block; font-size: 0.85em; border-style: dashed;">[ SYSTEM CONFIGURATION ]</button>
                     <hr>
@@ -805,7 +1195,7 @@
                 <!-- AGENT DIRECTORY GRID -->
                 <div class="grid" id="agent-grid">
                     <div class="card" data-agent-id="D1-VE">
-                        <div class="card-header"><h3># D1-VE</h3></div>
+                        <div class="card-header"><h3>D1-VE</h3></div>
                         <div class="img-container">
                             <img src="media/card-D1-VE.png" alt="D1-VE">
                         </div>
@@ -824,7 +1214,7 @@
                     </div>
 
                     <div class="card" data-agent-id="X8-G">
-                        <div class="card-header"><h3># X8-G</h3></div>
+                        <div class="card-header"><h3>X8-G</h3></div>
                         <div class="img-container">
                             <img src="media/card-X8-G.png" alt="X8-G">
                         </div>
@@ -843,7 +1233,7 @@
                     </div>
 
                     <div class="card" data-agent-id="S-0L">
-                        <div class="card-header"><h3># S-0L</h3></div>
+                        <div class="card-header"><h3>S-0L</h3></div>
                         <div class="img-container">
                             <img src="media/card-S-0L.png" alt="S-0L">
                         </div>
@@ -862,7 +1252,7 @@
                     </div>
 
                     <div class="card" data-agent-id="SK-1N">
-                        <div class="card-header"><h3># SK-1N</h3></div>
+                        <div class="card-header"><h3>SK-1N</h3></div>
                         <div class="img-container">
                             <img src="media/card-SK-1N.png" alt="SK-1N">
                         </div>
@@ -917,7 +1307,7 @@
                             <div id="cmd-ghost" style="
                                 display: none; position: absolute; left: 13px; top: 50%;
                                 transform: translateY(-50%); color: #555;
-                                font-family: 'Courier New', Courier, monospace; font-size: 1em;
+                                font-family: 'JetBrains Mono', monospace; font-size: 1em;
                                 pointer-events: none; white-space: pre; line-height: 1;
                             "></div>
                             <button id="btn-send-chat" class="btn" style="width: auto; margin-top: 0;">[ SEND ]</button>
@@ -936,6 +1326,7 @@
         </div>
     </div>
 </div>
+</div>
 
 <!-- DESKTOP SIDE PANEL — tabbed -->
 <div id="side-terminal">
@@ -951,10 +1342,21 @@
     <div class="panel-content" id="panel-model" style="display:none;">
         <div class="terminal-header">AGENT MODELS</div>
     </div>
+    <!-- WIRED's own: placeholders for now -->
+    <div class="panel-content" id="panel-avatar" style="display:none;">
+        <div class="terminal-header">AVATAR</div>
+        <div class="side-placeholder">NO AVATAR<br>REGISTERED</div>
+    </div>
+    <div class="panel-content" id="panel-evaluation" style="display:none;">
+        <div class="terminal-header">EVALUATION</div>
+        <div class="side-placeholder">UNDER<br>CONSTRUCTION</div>
+    </div>
     <div class="panel-tabs">
         <button class="panel-tab active" data-panel="log">LOGS</button>
         <button class="panel-tab" data-panel="tape">TAPE</button>
         <button class="panel-tab" data-panel="model">VIEW</button>
+        <button class="panel-tab wired-only" data-panel="avatar">AVATAR</button>
+        <button class="panel-tab wired-only" data-panel="evaluation">EVALUATION</button>
     </div>
 </div>
 
@@ -963,6 +1365,8 @@
     <div id="log-tab">LOGS</div>
     <div id="tape-tab">TAPE</div>
     <div id="model-tab">VIEW</div>
+    <div id="avatar-tab" class="wired-only">AVATAR</div>
+    <div id="evaluation-tab" class="wired-only">EVALUATION</div>
 </div>
 
 <!-- LOG DRAWER (mobile) -->
@@ -993,6 +1397,26 @@
         <button class="drawer-close" id="model-drawer-close">✕</button>
     </div>
     <div id="model-drawer-output" style="flex:1; display:flex; flex-direction:column; min-height:0; overflow:hidden;"></div>
+</div>
+
+<!-- AVATAR DRAWER (mobile, WIRED) -->
+<div class="drawer-overlay" id="avatar-overlay"></div>
+<div class="side-drawer" id="avatar-drawer">
+    <div class="drawer-header">
+        <span>AVATAR</span>
+        <button class="drawer-close" id="avatar-drawer-close">✕</button>
+    </div>
+    <div class="side-placeholder">NO AVATAR<br>REGISTERED</div>
+</div>
+
+<!-- EVALUATION DRAWER (mobile, WIRED) — the avatar being evaluated -->
+<div class="drawer-overlay" id="evaluation-overlay"></div>
+<div class="side-drawer" id="evaluation-drawer">
+    <div class="drawer-header">
+        <span>EVALUATION</span>
+        <button class="drawer-close" id="evaluation-drawer-close">✕</button>
+    </div>
+    <div class="side-placeholder">UNDER<br>CONSTRUCTION</div>
 </div>
 
 <script type="module" src="boot.js"></script>
