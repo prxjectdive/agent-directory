@@ -16,13 +16,13 @@
 // than every frame of the change.
 
 const SHOW_MS   = 4000;
-const MORPH_MS  = 320;      // the whole change, however long the message
-const SCRAMBLE  = 0.5;      // share of that each letter spends scrambled (here 160 ms)
-const GLYPH_MS  = 50;       // how often the scrambled letters change (VALA's: 40)
-const GLYPHS    = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*';
+export const MORPH_MS  = 320;      // the whole change, however long the message
+export const SCRAMBLE  = 0.5;      // share of that each letter spends scrambled (here 160 ms)
+export const GLYPH_MS  = 50;       // how often the scrambled letters change (VALA's: 40)
+export const GLYPHS    = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*';
 
 let timer = null;
-let morph = null;           // requestAnimationFrame id while the text is changing
+let cancelMorph = null;     // stops the text change in progress
 
 export function showWiredToast(title, body) {
     const toast = document.getElementById('wired-toast');
@@ -44,7 +44,7 @@ export function showWiredToast(title, body) {
         const old = showing ? lines(toast).map(s => s?.textContent ?? '') : null;
         build(toast, title, body);
         const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (old && !still) morphInto(toast, old, [title, body]);
+        if (old && !still) cancelMorph = morphText(lines(toast), old, [title, body]);
         toast.classList.add('show');
     }
     clearTimeout(timer);
@@ -73,19 +73,23 @@ function build(toast, title, body) {
     toast.replaceChildren(t, b, line('wired-toast-sr', `${title}. ${body}`));
 }
 
-// Old and new are lined up on their middles (the toast is centred), the shorter
+// Turns the text of each span into the new text, also used by the profile button
+// (profile.js). Returns a function that stops it where it is.
+// Old and new are lined up on their middles, the shorter
 // padded with spaces. Two waves cross each line: the first turns old letters to
 // noise, the second, SCRAMBLE behind it, settles the noise into the new letters,
 // so every letter scrambles for as long as every other. A line getting longer
 // is crossed from the middle out, spreading to its new width; one getting
 // shorter, from the ends in, closing on its new width.
-function morphInto(toast, olds, news) {
-    const spans = lines(toast);
+// With `sweep`, for text held by its right edge, the two are lined up on their ends
+// and both waves cross from left to right: a shorter line's left letters clear away.
+export function morphText(spans, olds, news, { sweep = false } = {}) {
+    let frame = null;
     const pairs = olds.map((o, n) => {
         const nw = news[n];
         const len = Math.max(o.length, nw.length);
         const pad = s => {
-            const left = Math.floor((len - s.length) / 2);
+            const left = sweep ? len - s.length : Math.floor((len - s.length) / 2);
             return ' '.repeat(left) + s + ' '.repeat(len - s.length - left);
         };
         return { from: pad(o), to: pad(nw), mid: (len - 1) / 2, inward: nw.length < o.length, noise: [] };
@@ -110,7 +114,7 @@ function morphInto(toast, olds, news) {
                 // they start to just under 1 where they end (under 1, so the
                 // last letters get their scramble too before the end)
                 const fromMiddle = Math.abs(i - mid) / (mid + 1);
-                const d = inward ? edge - fromMiddle : fromMiddle;
+                const d = sweep ? i / to.length : inward ? edge - fromMiddle : fromMiddle;
                 if (p >= 1 || d < settled) out += to[i];
                 else if (d >= scrambled)   out += from[i];
                 else if (from[i] === ' ' && to[i] === ' ') out += ' ';
@@ -119,16 +123,17 @@ function morphInto(toast, olds, news) {
                     out += noise[i];
                 }
             }
-            // The padding at the ends is trimmed, so the toast's width follows
-            // the text as it changes; centring keeps the middle in place
-            span.textContent = out.trim();
+            // The padding at the ends is trimmed, so the width of what holds it
+            // follows the text as it changes
+            span.textContent = sweep ? out.trimStart() : out.trim();
         });
-        morph = p < 1 ? requestAnimationFrame(step) : null;
+        frame = p < 1 ? requestAnimationFrame(step) : null;
     };
     step(start);              // starts from the old text, never a flash of the new
+    return () => { if (frame) cancelAnimationFrame(frame); };
 }
 
 function stopMorph() {
-    if (morph) cancelAnimationFrame(morph);
-    morph = null;
+    cancelMorph?.();
+    cancelMorph = null;
 }
