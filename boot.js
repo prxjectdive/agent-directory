@@ -15,6 +15,9 @@ import { initWiredBanner, closeWiredUpdates } from './wired/banner.js';
 import { initWiredUsers } from './wired/users.js';
 import { hideWiredToast } from './wired/toast.js';
 import { initWiredProfile } from './wired/profile.js';
+import { initAvatarView } from './wired/avatar-view.js';
+import { initAvatarLock } from './wired/avatar-lock.js';
+import { initAvatarOptions } from './wired/avatar-options.js';
 import { initModelViewer, loadAgentModel, unloadAgentModel, handleResize as modelViewerResize, MODEL_REGISTRY } from './panels/model-viewer.js';
 
 // ============================================================================
@@ -140,6 +143,9 @@ const wiredContent = document.getElementById('wired-content');
 initWiredBanner();
 initWiredUsers();
 initWiredProfile();
+initAvatarView();
+initAvatarLock();
+initAvatarOptions();
 
 mainTabs.forEach(tab => {
     tab.addEventListener('click', () => {
@@ -385,7 +391,7 @@ function setFailsafeMode(on) {
 // Only ever the keys this app owns. localStorage is shared with every other
 // page on this origin, so localStorage.clear() would take out unrelated
 // projects' data — see SITE-NOTES.md.
-const APP_KEYS     = ['or_proxy_url', 'or_model', 'or_api_key', 'or_api_key_remember', 'cfg_op_name', 'cfg_user_info'];
+const APP_KEYS     = ['or_proxy_url', 'or_model', 'or_api_key', 'or_api_key_remember', 'cfg_op_name', 'cfg_user_info', 'wired_avatar', 'wired_avatar_name'];
 const APP_PREFIXES = ['chat_log_', 'eval_date_'];
 // Each tab has its own session storage, so a wipe leaves a timestamp for the others.
 // Open tabs get it as an event, sleeping ones compare it when they next load.

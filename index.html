@@ -126,18 +126,23 @@
         #monitor {
             height: 100%; max-width: 70vw; aspect-ratio: 4 / 3;
             background: #080808; border-radius: 12px; position: relative;
-            padding: 1vw; box-shadow: inset 0 0 40px #000;
+            padding: 1vw;
             border: 2px solid #222; flex-shrink: 0; overflow: hidden;
         }
+
+        /* Every scrollbar: a 3px grey pill (9px to aim at) and no arrows. The standard scrollbar-width draws
+           arrows on Windows, so it is only for browsers without ::-webkit-scrollbar */
+        ::-webkit-scrollbar { width: 9px; height: 9px; }
+        ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #555 padding-box; border: 3px solid transparent; border-radius: 5px; }
+        ::-webkit-scrollbar-button { display: none; }
+        @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: #555 transparent; } }
 
         #screen {
             width: 100%; height: 100%; background: #050505; position: relative;
             overflow-y: auto; overflow-x: hidden; padding: 20px 30px;
-            scrollbar-width: thin; scrollbar-color: #555 #000; border-radius: 8px;
+            border-radius: 8px;
         }
-        #screen::-webkit-scrollbar { display: none; }
-        #screen::-webkit-scrollbar-track { display: none; }
-        #screen::-webkit-scrollbar-thumb { display: none; }
 
         #screen-content {
             z-index: 5; min-height: 100%; display: flex; flex-direction: column; flex: 1;
@@ -183,11 +188,7 @@
             display: none; position: absolute; inset: 1vw; z-index: 6;
             background: #050505; border-radius: 8px; padding: 20px 30px;
             flex-direction: column; gap: 20px; overflow-y: auto; overflow-x: hidden;
-            scrollbar-width: thin; scrollbar-color: #555 #000;   /* same as #screen (AGENTS) */
         }
-        #wired-content::-webkit-scrollbar { display: none; }
-        #wired-content::-webkit-scrollbar-track { display: none; }
-        #wired-content::-webkit-scrollbar-thumb { display: none; }
         #wired-content.open { display: flex; }
         /* Section heading over the user cards: title left, link status right */
         .wired-section-head {
@@ -223,11 +224,11 @@
         }
         .wired-card {
             border: 1px solid #333; border-radius: 10px; padding: 10px;
-            background: #0a0a0a; box-shadow: inset 0 0 12px #000;
+            background: #0a0a0a;
             display: flex; flex-direction: column; gap: 8px; min-width: 0;
             transition: border-color 0.3s, box-shadow 0.3s;
         }
-        .wired-card:hover { border-color: #666; box-shadow: inset 0 0 12px #000, 0 0 10px rgba(102,102,102,0.35); }
+        .wired-card:hover { border-color: #666; box-shadow: 0 0 10px rgba(102,102,102,0.35); }
         .wired-card h3 {
             margin: 0; color: #888; font-size: 0.9em;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -266,20 +267,20 @@
         .wired-banner {
             flex-shrink: 0; display: flex; align-items: center; gap: 14px;
             border: 1px solid #333; border-radius: 12px; background: #0a0a0a;
-            padding: 12px 16px; box-shadow: inset 0 0 20px #000;
+            padding: 12px 16px;
             text-transform: uppercase; letter-spacing: 1px; font-size: 0.85em;
             cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s;
         }
         .wired-banner:hover, .wired-banner:focus-visible {
             outline: none; border-color: #666;
-            box-shadow: inset 0 0 20px #000, 0 0 10px rgba(102,102,102,0.35);
+            box-shadow: 0 0 10px rgba(102,102,102,0.35);
         }
         .wired-banner-label {
             flex-shrink: 0; color: #a3ffaa; text-shadow: 0 0 5px rgba(163,255,170,0.5);
             padding-right: 14px; border-right: 1px dashed #444;
         }
         .wired-banner-window {
-            flex: 1; min-width: 0; overflow: hidden; white-space: nowrap;
+            flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; position: relative;
             /* fade the ends so text slides in and out rather than being cut */
             mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent);
         }
@@ -297,6 +298,12 @@
             mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
         }
         @keyframes wired-ticker { to { transform: translateX(-50%); } }
+        /* The scramble back to the beginning: loose letters stand in for the track */
+        .wired-banner-window.morphing .wired-banner-track { visibility: hidden; }
+        .wired-banner-morph { position: absolute; left: 0; right: 0; color: #ccc; }
+        .wired-banner-morph span { position: absolute; top: 0; transform: translateX(-50%); }
+        .wired-banner-morph span.mark { color: #555; }
+        .wired-banner-morph span[hidden] { display: none; }
         /* No motion: the operator scrolls it by hand instead */
         @media (prefers-reduced-motion: reduce) {
             .wired-banner-window { overflow-x: auto; scrollbar-width: none; mask-image: none; }
@@ -327,6 +334,7 @@
         .wired-user-head h3 { margin: 0; flex-shrink: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .wired-user-head .wired-user-action {   /* beats the general .btn rule further down */
             width: auto; margin: 0 0 0 auto; flex-shrink: 0; padding: 5px 12px;
+            white-space: pre;   /* letters hold their places while the label changes */
             font-size: 0.75em; letter-spacing: 1px; border-radius: 8px;
             /* outlined like the avatar frame beside it, not like the AGENTS buttons */
             border: 1px solid #333; background: #111; color: #ccc;
@@ -408,8 +416,8 @@
             padding: 16px 20px; box-shadow: 0 0 30px rgba(0,0,0,0.9), 0 0 12px rgba(85,85,85,0.35);
         }
         .wired-popup-list {
-            margin: 0; padding: 0; list-style: none; overflow-y: auto; scrollbar-width: thin;
-            scrollbar-color: #555 #000; display: flex; flex-direction: column; gap: 12px;
+            margin: 0; padding: 0; list-style: none; overflow-y: auto;
+            display: flex; flex-direction: column; gap: 12px;
             font-size: 0.9em; line-height: 1.5; color: #ccc;
             text-transform: uppercase; letter-spacing: 1px;
         }
@@ -421,12 +429,13 @@
            ========================================= */
         #side-terminal {
             flex: 1; height: 100%; background: #050505; border-radius: 12px;
-            position: relative; box-shadow: inset 0 0 30px #000;
+            position: relative;
             border: 2px solid #222; display: flex; flex-direction: row; overflow: visible;
+            min-width: 0;   /* its width is the screen's to give, not its contents' */
         }
 
         .panel-content {
-            flex: 1; display: flex; flex-direction: column;
+            flex: 1; min-width: 0; display: flex; flex-direction: column;
             overflow: hidden; padding: 1.5vw; border-radius: 12px;
         }
 
@@ -456,6 +465,93 @@
             flex: 1; display: flex; align-items: center; justify-content: center;
             color: #444; font-size: 0.75em; letter-spacing: 2px; text-align: center; line-height: 1.6;
         }
+        /* AVATAR panel: the view window on top, customization options below */
+        .avatar-sections { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+        .avatar-view, .avatar-options { min-height: 0; border: 1px solid #222; border-radius: 8px; overflow: hidden; }
+        .avatar-view { flex: 3; position: relative; background: #000; cursor: grab; }
+        .avatar-view:active { cursor: grabbing; }
+        .avatar-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+        .avatar-view-message {
+            position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+            color: #555; font-size: 0.75em; letter-spacing: 2px; text-align: center; pointer-events: none;
+        }
+        .avatar-options { flex: 2; display: flex; flex-direction: column; }
+        .avatar-cats { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 6px; border-bottom: 1px dashed #444; }
+        .avatar-cat {
+            background: none; border: 1px solid transparent; border-radius: 4px;
+            color: #666; font-family: 'JetBrains Mono', monospace; font-size: 0.85em;
+            text-transform: uppercase; padding: 5px 6px; cursor: pointer; transition: color 0.2s, border-color 0.2s;
+        }
+        .avatar-cat:hover, .avatar-cat:focus-visible { color: #ccc; border-color: #444; outline: none; }
+        .avatar-cat[aria-selected="true"] { color: #a3ffaa; border-color: #444; text-shadow: 0 0 5px rgba(163,255,170,0.5); }
+        /* Stays put while the grid under it scrolls. Smaller, so six labels make one row */
+        .avatar-subcats { position: sticky; top: 0; z-index: 1; background: #050505; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 4px; }
+        .avatar-subcats .avatar-cat { font-size: 0.72em; padding: 4px 5px; border: 0; }   /* no box: they are a step below the categories */
+        .avatar-choices { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+        .avatar-choices::-webkit-scrollbar { display: none; }
+        .avatar-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; padding: 8px; }
+        .avatar-option { aspect-ratio: 1; background: #111; border: 1px solid #2a2a2a; border-radius: 6px; }
+        .avatar-view.model-view { flex: 1; }   /* the VIEW tab: the window has the panel to itself */
+        /* The padlock at the right of the AVATAR header: open until the avatar is registered */
+        .avatar-head { display: flex; align-items: center; gap: 3px; }
+        .avatar-title-row { cursor: text; }                /* anywhere on it edits the name */
+        .drawer-header.avatar-title-row { gap: 10px; }     /* between the name and the close button */
+        .drawer-header .avatar-head { flex: 1; min-width: 0; }
+        .avatar-lock {
+            position: relative; width: 18px; height: 18px; margin: -2px 0; padding: 0;
+            background: none; border: 0; color: #ffaa00; cursor: pointer;
+        }
+        .avatar-lock.locked { color: #a3ffaa; }   /* orange until locked */
+        .avatar-lock svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: filter 0.2s; }
+        /* Centred by eye: a padlock's weight is low, so dead centre looks sunk */
+        .avatar-lock svg { transform: translateY(-2px); }
+        .avatar-lock .shackle-shut, .avatar-lock.locked .shackle-open { display: none; }
+        .avatar-lock.locked .shackle-shut { display: inline; }
+        .avatar-lock:not(.locked):hover svg, .avatar-lock:not(.locked):focus-visible svg { filter: drop-shadow(0 0 6px currentColor); }
+        .avatar-lock:focus-visible { outline: none; }
+        .avatar-lock.locked { cursor: default; }
+        /* The panel's title is the avatar's name: it reads as a heading until clicked */
+        .avatar-name {
+            flex: 1; width: 100%; min-width: 0; padding: 0; background: none; border: 0; outline: none;
+            font: inherit; letter-spacing: inherit; text-transform: uppercase; color: #a3ffaa; text-shadow: 0 0 5px rgba(163,255,170,0.5); cursor: text;
+        }
+        .avatar-name::placeholder { color: #666; text-shadow: none; opacity: 1; }
+        /* Tried to lock with no name */
+        .avatar-name.missing { animation: avatar-name-bounce 0.35s ease; }
+        .avatar-name.missing::placeholder { color: #ff5555; text-shadow: 0 0 8px #ff5555; }
+        @keyframes avatar-name-bounce {
+            50% { transform: translateY(-4px); }
+        }
+        @media (prefers-reduced-motion: reduce) { .avatar-name.missing { animation: none; } }
+        .avatar-account {
+            margin: auto; padding: 0; width: min(340px, calc(100% - 32px));
+            background: #0a0a0a; border: 1px solid #555; border-radius: 12px; color: #ccc;
+            font-family: 'JetBrains Mono', monospace; box-shadow: 0 0 30px rgba(0,0,0,0.9), 0 0 12px rgba(85,85,85,0.35);
+        }
+        .avatar-account::backdrop { background: rgba(0,0,0,0.7); }
+        .avatar-account form { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
+        .avatar-account .drawer-header, .avatar-account p { margin: 0; }
+        .avatar-account p { font-size: 0.8em; color: #888; }
+        .avatar-account p.config-error { color: #ff5555; }
+        .avatar-account p[hidden] { display: none; }
+        .avatar-account label { display: flex; flex-direction: column; gap: 5px; color: #aaa; font-size: 0.8em; text-transform: uppercase; }
+        /* The label above an icon (wired/tooltip.js) */
+        .wired-tip {
+            position: fixed; z-index: 1000; pointer-events: none; white-space: nowrap;
+            padding: 4px 8px; background: #0a0a0a; border: 1px solid #333; border-radius: 4px;
+            color: #ccc; font-family: 'JetBrains Mono', monospace; font-size: 11px;
+        }
+        .wired-tip[hidden] { display: none; }
+        /* Reset view: not there until the camera has been moved */
+        .avatar-reset {
+            position: absolute; bottom: 8px; right: 8px; width: 28px; height: 28px; padding: 5px;
+            background: none; border: 0; outline: none;
+            color: #555; cursor: pointer; transition: color 0.2s, filter 0.2s, opacity 0.2s, visibility 0.2s;
+        }
+        .avatar-reset svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+        .avatar-reset[aria-disabled="true"] { opacity: 0; visibility: hidden; }
+        .avatar-reset svg { filter: drop-shadow(0 0 4px currentColor); }
+        .avatar-reset:hover, .avatar-reset:focus-visible { color: #a3ffaa; }
         .panel-tab.active {
             color: #a3ffaa;
             text-shadow: 0 0 5px rgba(163,255,170,0.5);
@@ -482,6 +578,12 @@
 
         #panel-tape { display: none; overflow-y: auto; scrollbar-width: none; }
         #panel-tape::-webkit-scrollbar { display: none; }
+        /* The transport row stays on one line in a narrow side panel */
+        #panel-tape .tp-controls { container-type: inline-size; gap: min(6px, 1.5cqi); }
+        #panel-tape .tp-btn {
+            font-size: min(0.8em, 4.4cqi); padding: 6px min(10px, 1.5cqi);
+            letter-spacing: min(1px, 0.3cqi); white-space: nowrap;
+        }
 
         .log-entry { margin-bottom: 6px; word-wrap: break-word; }
         .log-time  { color: #555; margin-right: 8px; }
@@ -491,19 +593,6 @@
 
         .vala-message { cursor: pointer; transition: all 0.3s; }
         .vala-message:hover span:last-child { color: #ff5555 !important; text-shadow: 0 0 8px #ff5555; }
-
-        /* =========================================
-           CRT EFFECTS
-           ========================================= */
-        .crt-overlays {
-            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-            pointer-events: none; z-index: 10; border-radius: inherit; overflow: hidden;
-        }
-        .crt-overlays::after {
-            content: " "; display: block; position: absolute; top: 0; left: 0; bottom: 0; right: 0;
-            background: radial-gradient(circle, rgba(0,0,0,0) 55%, rgba(0,0,0,0.4) 100%);
-            box-shadow: inset 0 0 50px rgba(0,0,0,0.5);
-        }
 
         /* =========================================
            UI COMPONENTS & TYPOGRAPHY
@@ -846,14 +935,6 @@
             background: radial-gradient(ellipse at 38% 32%, rgba(255,255,255,0.05) 0%, transparent 55%);
             pointer-events: none; z-index: 2;
         }
-        /* vignette corners */
-        .tp-scope::after {
-            content: '';
-            position: absolute; inset: 0;
-            border-radius: 5px;
-            box-shadow: inset 0 0 24px rgba(0,0,0,0.85);
-            pointer-events: none; z-index: 2;
-        }
         .tp-scope-canvas {
             display: block; width: 100%; aspect-ratio: 4 / 3;
             border-radius: 5px;
@@ -966,6 +1047,8 @@
             .wired-user-details { min-width: 170px; }
             .wired-user-details h3 { font-size: 1em; }
             .wired-page { font-size: 14px !important; padding: 4px 7px; }    /* under the phone rule that sets every button to 16px */
+            .avatar-cat { font-size: 14px !important; padding: 6px 8px; }    /* as above */
+            .avatar-subcats .avatar-cat { font-size: 12px !important; padding: 5px 6px; }
             .wired-card .btn { font-size: 11px !important; }
             .wired-user-head .wired-user-action { font-size: 12px !important; padding: 4px 8px; }   /* under the phone rule that sets every button to 16px */
             .wired-banner-label { padding-right: 10px; }
@@ -985,9 +1068,6 @@
             /* Brighter tabs on small screens */
             #log-tab, #tape-tab, #model-tab, #avatar-tab, #evaluation-tab { color: #a3ffaa; text-shadow: 0 0 8px rgba(163,255,170,0.8); border-color: #555; }
 
-            /* Disable edge vignette on mobile */
-            .crt-overlays::after { display: none; }
-            #monitor { box-shadow: none; }
 
         #tape-drawer { overflow-y: auto; padding-bottom: 24px; }
             .tp-cover-wrap     { max-height: 80px; }
@@ -1061,7 +1141,6 @@
     <button class="main-tab" data-net="wired" role="tab" aria-selected="false">WIRED</button>
 </div>
 <div id="monitor">
-    <div class="crt-overlays"></div>
     <!-- WIRED (v2.0): placeholder until the online side exists -->
     <div id="wired-content" role="tabpanel">
         <div class="wired-banner" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Updates. Open all updates">
@@ -1069,6 +1148,7 @@
             <div class="wired-banner-window">
                 <ul class="wired-banner-track">
                     <li>V2.0 IN DEVELOPMENT // THE WIRED IS UNDER CONSTRUCTION</li>
+                    <li>AVATAR CREATION IS IN PROGRESS</li>
                     <li>THE AGENT DIRECTORY REMAINS ONLINE UNDER [ AGENTS ]</li>
                     <li>STAND BY FOR TRANSMISSION</li>
                 </ul>
@@ -1182,6 +1262,7 @@
                             <li>API endpoint, key and model settings</li>
                             <li>Operator files — name and details</li>
                             <li>All agent evaluation logs and dates</li>
+                            <li>Avatar name, lock and username</li>
                         </ul>
                         <p class="fs-final">This cannot be undone.</p>
                     </div>
@@ -1330,7 +1411,6 @@
 
 <!-- DESKTOP SIDE PANEL — tabbed -->
 <div id="side-terminal">
-    <div class="crt-overlays"></div>
     <div class="panel-content" id="panel-log">
         <div class="terminal-header">SYSTEM LOG</div>
         <div id="terminal-output"></div>
@@ -1344,8 +1424,17 @@
     </div>
     <!-- WIRED's own: placeholders for now -->
     <div class="panel-content" id="panel-avatar" style="display:none;">
-        <div class="terminal-header">AVATAR</div>
-        <div class="side-placeholder">NO AVATAR<br>REGISTERED</div>
+        <div class="terminal-header avatar-head avatar-title-row">
+            <button type="button" class="avatar-lock" aria-label="Lock avatar">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path class="shackle-open" d="M8 11V7a4 4 0 0 1 7.7-1.5"/><path class="shackle-shut" d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            </button>
+            <input class="avatar-name" aria-label="Avatar name" placeholder="NAME" maxlength="20" autocomplete="off" spellcheck="false">
+        </div>
+        <!-- Moved into the drawer on narrow screens (wired/avatar-view.js) -->
+        <div class="avatar-sections">
+            <div class="avatar-view" id="avatar-view"></div>
+            <div class="avatar-options" id="avatar-options"></div>
+        </div>
     </div>
     <div class="panel-content" id="panel-evaluation" style="display:none;">
         <div class="terminal-header">EVALUATION</div>
@@ -1402,11 +1491,15 @@
 <!-- AVATAR DRAWER (mobile, WIRED) -->
 <div class="drawer-overlay" id="avatar-overlay"></div>
 <div class="side-drawer" id="avatar-drawer">
-    <div class="drawer-header">
-        <span>AVATAR</span>
+    <div class="drawer-header avatar-title-row">
+        <div class="avatar-head">
+            <button type="button" class="avatar-lock" aria-label="Lock avatar">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path class="shackle-open" d="M8 11V7a4 4 0 0 1 7.7-1.5"/><path class="shackle-shut" d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            </button>
+            <input class="avatar-name" aria-label="Avatar name" placeholder="NAME" maxlength="20" autocomplete="off" spellcheck="false">
+        </div>
         <button class="drawer-close" id="avatar-drawer-close">✕</button>
     </div>
-    <div class="side-placeholder">NO AVATAR<br>REGISTERED</div>
 </div>
 
 <!-- EVALUATION DRAWER (mobile, WIRED) — the avatar being evaluated -->
@@ -1418,6 +1511,25 @@
     </div>
     <div class="side-placeholder">UNDER<br>CONSTRUCTION</div>
 </div>
+
+<!-- AVATAR ACCOUNT: opened by the padlock (wired/avatar-lock.js) -->
+<dialog class="avatar-account" id="avatar-account" aria-labelledby="avatar-account-title">
+    <form>
+        <div class="drawer-header">
+            <span id="avatar-account-title">CREATE ACCOUNT</span>
+            <button type="button" class="drawer-close" aria-label="Close">✕</button>
+        </div>
+        <p class="avatar-account-note">Submitting locks your avatar.</p>
+        <label>Username
+            <input class="config-input" name="username" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_\-]+" title="Letters, numbers, _ and -" autocomplete="username" autocapitalize="none" spellcheck="false">
+        </label>
+        <label>Password
+            <input class="config-input" type="password" name="password" required minlength="8" maxlength="64" autocomplete="new-password">
+        </label>
+        <p class="config-error" role="alert" hidden></p>
+        <button type="submit" class="btn">[ CREATE &amp; LOCK ]</button>
+    </form>
+</dialog>
 
 <script type="module" src="boot.js"></script>
 </body>

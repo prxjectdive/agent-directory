@@ -1,15 +1,8 @@
 // ============================================================================
-// MODEL VIEWER — Three.js 3D model panel with post-processing
+// MODEL VIEWER — the VIEW tab: which agent is loaded, and its labels
 // ============================================================================
-// Three.js is vendored under vendor/three/ — see vendor/README.md. Imports
-// are relative rather than bare so the page needs no inline <script type="importmap">,
-// which lets the CSP stay at script-src 'self' with no inline allowance.
-import * as THREE from '../vendor/three/build/three.module.js';
-import { OrbitControls } from '../vendor/three/examples/jsm/controls/OrbitControls.js';
-import { GLTFLoader } from '../vendor/three/examples/jsm/loaders/GLTFLoader.js';
-import { EffectComposer } from '../vendor/three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from '../vendor/three/examples/jsm/postprocessing/RenderPass.js';
-import { ShaderPass } from '../vendor/three/examples/jsm/postprocessing/ShaderPass.js';
+// The 3D window itself is panels/stage-viewer.js, shared with the AVATAR panel.
+import { createViewer } from './stage-viewer.js';
 
 // ============================================================================
 // MODEL REGISTRY — add agents here as models become available
@@ -24,52 +17,24 @@ export const MODEL_REGISTRY = {
 // ============================================================================
 // STATE
 // ============================================================================
-let initialized    = false;
-let renderer       = null;
-let scene          = null;
-let camera         = null;
-let controls       = null;
-let composer       = null;
-let filmPass       = null;
-let currentModel   = null;
-let clock          = null;
-let animFrameId    = null;
+let viewer         = null;
 let wrapperEl      = null;
 let viewerEls      = [];     // moved as a set between side panel and drawer
 let modelAgentId   = null;   // loaded, or loading
-let loadToken      = 0;   // invalidates in-flight loads when the viewer is unloaded
 
 // ============================================================================
 // INIT — lazy, called once when the MODEL tab is first opened
 // ============================================================================
 export function initModelViewer(container) {
-    if (initialized) {
+    if (wrapperEl) {
         if (wrapperEl.parentNode !== container) mountViewer(container);
         handleResize();
         return;
     }
-    initialized = true;
-    clock = new THREE.Clock();
 
-    // -- Canvas wrapper (takes remaining space)
+    // -- The window (takes remaining space)
     wrapperEl = document.createElement('div');
-    wrapperEl.style.cssText = 'position:relative; flex:1; min-height:0; overflow:hidden; background:#000;';
-
-    const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'width:100%; height:100%; display:block;';
-    wrapperEl.appendChild(canvas);
-
-    // Loading overlay
-    const loadOverlay = document.createElement('div');
-    loadOverlay.id = 'mv-load-overlay';
-    loadOverlay.style.cssText = `
-        position:absolute; top:0; left:0; right:0; bottom:0;
-        display:flex; align-items:center; justify-content:center;
-        background:#000; z-index:5;
-        font-size:0.8em; color:#555; letter-spacing:2px; text-transform:uppercase;
-    `;
-    loadOverlay.style.display = 'none';
-    wrapperEl.appendChild(loadOverlay);
+    wrapperEl.className = 'avatar-view model-view';
 
     // -- Info bar
     const infoBar = document.createElement('div');
@@ -93,151 +58,15 @@ export function initModelViewer(container) {
     `;
     const onMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth <= 850;
     hint.textContent = onMobile
-        ? 'DRAG: ROTATE  //  PINCH: ZOOM  //  TWO-FINGER DRAG: PAN'
-        : 'DRAG: ROTATE  //  SCROLL: ZOOM  //  RIGHT-DRAG: PAN';
+        ? 'DRAG: ROTATE  //  PINCH: ZOOM'
+        : 'DRAG: ROTATE  //  SCROLL: ZOOM';
     viewerEls = [wrapperEl, infoBar, hint];
     mountViewer(container);
 
-    // ---- Three.js ----
-    const W = wrapperEl.clientWidth  || 300;
-    const H = wrapperEl.clientHeight || 300;
-
-    try {
-        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-    } catch (err) {
-        // boot.js calls this before it registers the history router, so it must
-        // not throw. A null scene already turns every load into a no-op.
-        console.error('[MODEL VIEWER] WebGL unavailable:', err);
-        infoBar.querySelector('#mv-status').textContent = 'UNAVAILABLE';
-        return;
-    }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(W, H);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ReinhardToneMapping;
-    renderer.toneMappingExposure = 4.5;
-
-    scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x000000);
-
-    camera = new THREE.PerspectiveCamera(42, W / H, 0.01, 100);
-    camera.position.set(0, 1, 12);
-
-    // Hard overhead prison spotlight
-    const spot = new THREE.SpotLight(0xffffff, 120);
-    spot.position.set(0, 6, 0.5);
-    spot.angle        = Math.PI / 7;
-    spot.penumbra     = 0.2;
-    spot.decay        = 2;
-    spot.distance     = 3;
-    spot.castShadow   = true;
-    spot.shadow.mapSize.width  = 128;
-    spot.shadow.mapSize.height = 128;
-    spot.shadow.camera.near    = 1;
-    spot.shadow.camera.far     = 30;
-    spot.shadow.bias           = -0.0005;
-    scene.add(spot);
-    scene.add(spot.target);
-
-    // Matte black floor
-    const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(300, 300),
-        new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 1.0, metalness: 0.0 })
-    );
-    floor.rotation.x  = -Math.PI / 2;
-    floor.receiveShadow = true;
-    scene.add(floor);
-
-    // OrbitControls
-    controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping  = true;
-    controls.dampingFactor  = 0.06;
-    controls.minDistance    = 0.5;
-    controls.maxDistance    = 10;
-    controls.maxPolarAngle  = Math.PI / 2 - 0.02;
-    controls.target.set(0, 1, 0);
-    controls.update();
-
-    // ---- Post-processing: B&W + chromatic aberration + grain + vignette ----
-    composer = new EffectComposer(renderer);
-    composer.addPass(new RenderPass(scene, camera));
-
-    filmPass = new ShaderPass({
-        uniforms: {
-            tDiffuse: { value: null },
-            time:     { value: 0.0 },
-        },
-        vertexShader: /* glsl */`
-            varying vec2 vUv;
-            void main() {
-                vUv = uv;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-        `,
-        fragmentShader: /* glsl */`
-            uniform sampler2D tDiffuse;
-            uniform float     time;
-            varying vec2      vUv;
-
-            float rand(vec2 co) {
-                return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
-            }
-
-            void main() {
-                vec2 uv = vUv;
-
-                // Base sample (no CA), used for grayscale
-                vec3 base = texture2D(tDiffuse, uv).rgb;
-
-                // Grayscale luminance from base
-                float lum = base.r * 0.6 + base.g * 0.9 + base.b * 0.5;
-                vec3 col  = vec3(lum);
-
-                // Now compute chromatic aberration from the ORIGINAL color image
-                float ca = 0.0055;
-                vec3 colR = texture2D(tDiffuse, uv + vec2( ca, 0.0)).rgb;
-                vec3 colG = texture2D(tDiffuse, uv).rgb;
-                vec3 colB = texture2D(tDiffuse, uv + vec2(-ca, 0.0)).rgb;
-                vec3 caColor = vec3(colR.r, colG.g, colB.b);
-
-                // Difference between CA color and base color gives the fringe component
-                vec3 caFringe = caColor - base;
-
-                // Mix a small amount of color fringe into the grayscale image
-                float fringeStrength = 0.4; // tweak this
-                col += caFringe * fringeStrength;
-
-                // Aggressive contrast — crush blacks to zero, blow highlights white
-                col = (col - 0.3) * 1.0 + 0.3;
-                col = clamp(col, 0.0, 1.0);
-
-                // Film grain
-                float grain = rand(uv + fract(time * 0.09)) - 0.5;
-                col += grain * 0.045;
-
-                // Vignette
-                vec2 vig = (uv - 0.5) * 2.0;
-                float v  = 1.0 - dot(vig * 0.55, vig * 0.55);
-                col *= clamp(v, 0.0, 1.0);
-
-                gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-            }
-        `
-    });
-    composer.addPass(filmPass);
-
-    // Resize observer
-    new ResizeObserver(handleResize).observe(wrapperEl);
-
-    // Render loop
-    (function animate() {
-        animFrameId = requestAnimationFrame(animate);
-        if (!isOnScreen()) return;   // hidden tab or closed drawer, nothing to draw
-        controls.update();
-        if (filmPass) filmPass.uniforms.time.value = clock.getElapsedTime();
-        composer.render();
-    })();
+    // boot.js calls this before it registers the history router, so it must not
+    // throw: without WebGL the viewer is null and every load is a no-op
+    viewer = createViewer(wrapperEl);
+    if (!viewer) infoBar.querySelector('#mv-status').textContent = 'UNAVAILABLE';
 }
 
 function mountViewer(container) {
@@ -248,162 +77,43 @@ function mountViewer(container) {
     container.append(...viewerEls);
 }
 
-// The closed mobile drawer is only moved off-screen, so it still has a size
-function isOnScreen() {
-    const box = wrapperEl.getBoundingClientRect();
-    return box.width > 0 && box.height > 0
-        && box.right > 0 && box.left < window.innerWidth
-        && box.bottom > 0 && box.top < window.innerHeight;
-}
-
-// ============================================================================
-// RESIZE
-// ============================================================================
 export function handleResize() {
-    if (!renderer || !wrapperEl) return;
-    const W = wrapperEl.clientWidth;
-    const H = wrapperEl.clientHeight;
-    if (!W || !H) return;
-    camera.aspect = W / H;
-    camera.updateProjectionMatrix();
-    renderer.setSize(W, H);
-    composer.setSize(W, H);
+    viewer?.resize();
 }
 
-// ============================================================================
-// DISPOSE CURRENT MODEL
-// ============================================================================
-function disposeGltf(root) {
-    root.traverse(child => {
-        if (child.isMesh) {
-            child.geometry?.dispose();
-            [].concat(child.material ?? []).forEach(m => {
-                // material.dispose() does not release the textures it points at
-                Object.values(m).forEach(v => { if (v?.isTexture) v.dispose(); });
-                m.dispose();
-            });
-        }
-    });
-}
-
-function disposeCurrentModel() {
-    if (!currentModel) return;
-    scene.remove(currentModel);
-    disposeGltf(currentModel);
-    currentModel = null;
+function setStatus(unit, status, colour) {
+    const label = document.getElementById('mv-label');
+    const state = document.getElementById('mv-status');
+    if (label) label.textContent = unit;
+    if (state) { state.textContent = status; state.style.color = colour; }
 }
 
 // ============================================================================
 // UNLOAD — return the viewer to its default empty state
 // ============================================================================
 export function unloadAgentModel() {
-    loadToken++;              // any in-flight load is now stale
     modelAgentId = null;
-    if (!scene) return;
-
-    disposeCurrentModel();
-
-    // Reset camera to the framing set up at init
-    if (controls && camera) {
-        controls.target.set(0, 1, 0);
-        camera.position.set(0, 1, 12);
-        controls.update();
-    }
-
-    // Reset UI chrome
-    const label   = document.getElementById('mv-label');
-    const status  = document.getElementById('mv-status');
-    const overlay = document.getElementById('mv-load-overlay');
-    if (label)   label.textContent  = 'UNIT: NONE';
-    if (status)  { status.textContent = 'IDLE'; status.style.color = '#555'; }
-    if (overlay) overlay.style.display = 'none';
+    if (!viewer) return;
+    viewer.unload();
+    setStatus('UNIT: NONE', 'IDLE', '#555');
 }
 
 // ============================================================================
 // LOAD MODEL
 // ============================================================================
 export async function loadAgentModel(agentId) {
-    const path   = MODEL_REGISTRY[agentId];
-    const label  = document.getElementById('mv-label');
-    const status = document.getElementById('mv-status');
-    const overlay = document.getElementById('mv-load-overlay');
-
-    if (!path || !scene || modelAgentId === agentId) return;
+    const path = MODEL_REGISTRY[agentId];
+    if (!path || !viewer || modelAgentId === agentId) return;
     modelAgentId = agentId;
+    setStatus(`UNIT: ${agentId}`, 'SYNCING...', '#ffaa00');
 
-    // Update UI
-    if (label)  label.textContent  = `UNIT: ${agentId}`;
-    if (status) { status.textContent = 'SYNCING...'; status.style.color = '#ffaa00'; }
-    if (overlay){ overlay.style.display = 'flex'; overlay.textContent = 'LOADING MODEL...'; }
-
-    // Remove previous model
-    disposeCurrentModel();
-
-    const token  = ++loadToken;
-    const loader = new GLTFLoader();
     try {
-        const gltf = await new Promise((res, rej) => loader.load(path, res, undefined, rej));
-
-        // Operator left the evaluation while this was downloading — drop it
-        if (token !== loadToken) { disposeGltf(gltf.scene); return; }
-
-        const model = gltf.scene;
-
-        // Auto-scale and ground to floor
-        const box    = new THREE.Box3().setFromObject(model);
-        const size   = box.getSize(new THREE.Vector3());
-        const center = box.getCenter(new THREE.Vector3());
-        const maxDim = Math.max(size.x, size.y, size.z);
-        const scale  = 5 / maxDim;
-
-        model.scale.setScalar(scale);
-
-        // Recompute after scaling
-        const box2 = new THREE.Box3().setFromObject(model);
-        const center2 = box2.getCenter(new THREE.Vector3());
-
-        // Center X/Z only — keep Y so feet sit exactly on y=0 floor
-        model.position.x -= center2.x;
-        model.position.z -= center2.z;
-        model.position.y -= box2.min.y;
-
-        // Face toward camera
-        model.rotation.y = Math.PI / 2;
-
-        model.traverse(child => {
-            if (child.isMesh) {
-                child.castShadow    = true;
-                child.receiveShadow = true;
-                // Ensure material responds to lights
-                if (child.material && child.material.isMeshBasicMaterial) {
-                    child.material = new THREE.MeshStandardMaterial({
-                        color: child.material.color,
-                        map:   child.material.map,
-                        roughness: 0.7,
-                        metalness: 0.1,
-                    });
-                }
-            }
-        });
-
-        scene.add(model);
-        currentModel = model;
-
-        // Place camera at max zoom-out distance
-        const scaledH = size.y * scale;
-        controls.target.set(0, scaledH * 0.48, 0);
-        camera.position.set(0, scaledH * 0.5, controls.maxDistance);
-        controls.update();
-
-        if (overlay) overlay.style.display = 'none';
-        if (status)  { status.textContent = 'LOADED'; status.style.color = '#a3ffaa'; }
-
+        // false: the operator left the evaluation while this was downloading
+        if (await viewer.load(path, 'LOADING MODEL...')) setStatus(`UNIT: ${agentId}`, 'LOADED', '#a3ffaa');
     } catch (err) {
-        if (token !== loadToken) return;   // stale failure — viewer already reset
         modelAgentId = null;
         console.error('[MODEL VIEWER] Failed to load:', path, err);
-        if (overlay) { overlay.style.display = 'flex'; overlay.textContent = 'ERROR: MODEL NOT FOUND'; }
-        if (status)  { status.textContent = 'ERROR'; status.style.color = '#ff5555'; }
-        if (label)   label.textContent = '// LOAD FAILED //';
+        wrapperEl.querySelector('.avatar-view-message').textContent = 'ERROR: MODEL NOT FOUND';
+        setStatus('// LOAD FAILED //', 'ERROR', '#ff5555');
     }
 }
